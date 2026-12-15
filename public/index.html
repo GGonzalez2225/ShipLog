@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Releases</title>
+<link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
+<link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="/site.webmanifest">
+<meta name="theme-color" content="#000000">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=League+Spartan:wght@400;600;700&family=Roboto:wght@400;500;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* Couleur principale (--blue) et couleur du texte posé dessus (--on) : réglées dans Paramètres,
+   injectées par le serveur (<style id="theme">) puis mises à jour par app.js. Les valeurs ci-dessous sont des replis.
+   VOICE: outil de travail sobre, lisible d'un coup d'œil.
+   IDEA: le journal d'expédition d'une usine : chaque release est un colis étiqueté avec son contenu.
+   PICTURE: la release en production en grand, ses composants en étiquettes.
+   COLOUR and TYPE: couleur principale dominante, menthe en accent, gris ardoise ; League Spartan + Roboto, versions en mono.
+   LAYOUT: bandeau bleu pleine largeur avec la prod, puis historique à gauche et saisie à droite. */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0d1420);--ink:light-dark(#2b2b2b,#e8edf4);--mut:light-dark(#6b7280,#94a0b2);--line:light-dark(#e3e3e3,#253041);--soft:light-dark(#f3f7fc,#152030);--blue:#2563eb;--on:#ffffff;--mint:#00ffcc;--hi:light-dark(#d7fff5,#0b3b33)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Roboto,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"League Spartan",Roboto,sans-serif;line-height:1.05;margin:0;text-wrap:balance}
+.mono{font-family:"Roboto Mono",ui-monospace,monospace}
+.band{padding:clamp(24px,4vw,56px) max(5vw,16px)}
+button,input,select,textarea{font:inherit;font-size:16px;color:inherit}
+button{cursor:pointer;min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--bg);padding:0 16px}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid var(--mint);outline-offset:2px}
+.btn{background:var(--blue);color:var(--on);border-color:var(--blue);font-weight:500}
+button:disabled{opacity:.45;cursor:not-allowed}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.hero{background:var(--blue);color:var(--on);display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:clamp(20px,4vw,56px);align-items:center}
+.hero p{margin:8px 0 0;opacity:.85;max-width:46ch}
+.prod{background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.25);border-radius:20px;padding:clamp(18px,3vw,32px)}
+.prod .lab{font-size:14px;opacity:.85;display:flex;gap:8px;align-items:center}
+.dot{width:10px;height:10px;border-radius:50%;background:var(--mint);box-shadow:0 0 0 4px rgba(0,255,204,.25)}
+.big{font:700 clamp(40px,7vw,68px)/1 "League Spartan",sans-serif;margin:10px 0 4px;white-space:nowrap}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+.chip{background:#fff;color:#1d2b3a;border-radius:8px;padding:6px 10px;font-size:14px;white-space:nowrap}
+.chip b{font-weight:500;color:var(--blue)}
+.state{font-size:14px;opacity:.85;margin-top:12px}
+.api{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center;font-size:13px;opacity:.85;margin-top:14px}
+.api a,.api button{color:inherit;font-size:13px}
+.api button{background:none;border:0;padding:0;min-height:0;text-decoration:underline}
+.brand{display:flex;align-items:center;gap:16px}
+.logo{max-height:64px;max-width:160px;object-fit:contain;flex:none}
+@media(max-width:760px){.hero{grid-template-columns:minmax(0,1fr)}}
+</style>
+<header class="band hero">
+  <div>
+    <div class="brand"><img id="logo" class="logo" alt="" hidden><h1 id="htitle" style="font-size:clamp(34px,5vw,50px)">Releases</h1></div>
+    <p id="hsub">La version du produit suit les apports ; la release fige la version exacte de chaque composant.</p>
+  </div>
+  <div class="prod" id="prod" aria-live="polite">
+    <div class="lab"><span class="dot"></span>En production</div>
+    <div class="big" id="prodNum">—</div><div id="prodRel" class="mono" style="font-size:18px;opacity:.9"></div>
+    <div id="prodMeta" class="state">Chargement des releases…</div>
+    <div class="chips" id="prodChips"></div>
+    <div class="api"><span>Pour un dashboard :</span><a href="/api/prod" target="_blank" rel="noopener" title="Version en prod au format JSON (lecture publique, CORS ouvert)">API JSON de la prod</a><button type="button" id="apiCopy">Copier l'URL</button></div>
+  </div>
+</header>
+
+<style>
+.main{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:clamp(20px,3vw,40px);align-items:start}
+@media(max-width:960px){.main{grid-template-columns:minmax(0,1fr)}.formcol{order:-1}}
+.tools{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:14px 0}
+.tools input,.tools select{min-height:44px;border:1px solid var(--line);border-radius:10px;padding:0 12px;background:var(--bg)}
+.tools input{flex:1 1 200px}
+.rel{border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:12px;background:var(--bg)}
+.rel.isprod{border-color:var(--blue);box-shadow:0 0 0 1px var(--blue)}
+.rhead{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:baseline}
+.rnum{font:700 24px/1 "League Spartan",sans-serif}
+.date{color:var(--mut);font-size:14px;white-space:nowrap}
+.st{font-size:13px;padding:3px 10px;border-radius:99px;background:var(--soft);white-space:nowrap}
+.st.up{background:var(--mint);color:#063b30}.st.prod{background:var(--blue);color:var(--on)}.st.staging{background:#fff3cd;color:#6b4e00}.st.retirée{color:var(--mut)}
+.comps{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:6px;margin:12px 0}
+.comp{display:flex;justify-content:space-between;gap:8px;padding:6px 10px;border-radius:8px;background:var(--soft);font-size:14px}
+.comp.chg{background:var(--hi)}
+.comp .v{font-family:"Roboto Mono",monospace;white-space:nowrap}
+.notes{margin:0 0 10px;color:var(--mut);font-size:15px;white-space:pre-wrap}
+.acts{display:flex;flex-wrap:wrap;gap:8px}
+.acts button{min-height:40px;font-size:14px}
+.legend{font-size:13px;color:var(--mut);display:flex;gap:8px;align-items:center}
+.legend i{width:14px;height:14px;border-radius:4px;background:var(--hi);display:inline-block}
+.empty{border:2px dashed var(--line);border-radius:14px;padding:28px;color:var(--mut);text-align:center}
+</style>
+<main class="band main">
+  <section>
+    <h2 style="font-size:32px">Historique</h2>
+    <div class="tools">
+      <input id="q" type="search" placeholder="Chercher une release, un composant, une note" aria-label="Rechercher">
+      <select id="fst" aria-label="Filtrer par statut"><option value="">Tous statuts</option></select>
+      <span class="legend"><i></i>changé vs release précédente du même environnement</span>
+    </div>
+    <div id="list"><div class="empty">Chargement…</div></div>
+  </section>
+
+<style>
+.formcol{position:sticky;top:16px}
+@media(max-width:960px){.formcol{position:static}}
+form{border:1px solid var(--line);border-radius:18px;padding:clamp(16px,2.5vw,26px);background:var(--soft)}
+label{display:block;font-size:14px;font-weight:500;margin:14px 0 6px}
+.in{width:100%;min-height:44px;border:1px solid var(--line);border-radius:10px;padding:8px 12px;background:var(--bg)}
+.row2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+.crow{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr) 44px;gap:8px;margin-bottom:8px}
+.crow button{padding:0;font-size:20px}
+.hint{font-size:13px;color:var(--mut);margin:6px 0 0}
+.foot{font-size:13px;color:var(--mut);padding-top:0;text-align:center}
+.foot .mark{display:inline-block;width:20px;height:16px;margin-right:6px;vertical-align:-3px;background:currentColor;-webkit-mask:url(/shiplog-mark.png) center/contain no-repeat;mask:url(/shiplog-mark.png) center/contain no-repeat}
+.err{color:#c0262d;font-size:14px;min-height:20px;margin:10px 0 0}
+.fbtns{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}
+[hidden]{display:none!important}
+.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:#1d2b3a;color:#fff;padding:10px 16px;border-radius:10px;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none}.toast.on{opacity:1}
+</style>
+  <aside class="formcol">
+    <form id="lf" class="login" novalidate>
+      <h2 style="font-size:26px">Saisir une release</h2>
+      <p class="hint" style="font-size:15px">La consultation est libre. Pour ajouter, modifier ou supprimer une release, connecte-toi.</p>
+      <label for="pwd">Mot de passe</label>
+      <input class="in" id="pwd" type="password" autocomplete="current-password" required>
+      <p class="err" id="lerr" role="alert"></p>
+      <div class="fbtns"><button class="btn" type="submit" id="lbtn">Se connecter</button></div>
+    </form>
+    <form id="f" novalidate hidden>
+      <h2 id="ftitle" style="font-size:26px">Nouvelle release</h2>
+      <div class="row2">
+        <div><label for="fnum">Release</label><input class="in mono" id="fnum" placeholder="2026.12.1" required></div>
+        <div><label for="fdate">Date</label><input class="in" id="fdate" type="date" required></div>
+      </div>
+      <p class="hint" id="numhint">Une nouvelle release à chaque changement de composant.</p>
+      <label for="fver" id="fverlab">Version du produit</label><input class="in mono" id="fver" placeholder="1.0.0" required>
+      <p class="hint">Incrémentée à la main selon les apports. Par défaut, elle reste celle de la release précédente.</p>
+      <label for="fst2">Statut</label>
+      <select class="in" id="fst2"></select>
+      <p class="hint" id="sthint">Choisir un statut charge les versions de la dernière release ayant ce statut. Passer une release en prod retire la précédente.</p>
+      <label>Composants et versions</label>
+      <div id="crows"></div>
+      <button type="button" id="addc">+ Ajouter un composant</button>
+      <label for="fnotes">Notes</label>
+      <textarea class="in" id="fnotes" rows="3" placeholder="Ce qui change pour les utilisateurs"></textarea>
+      <p class="err" id="ferr" role="alert"></p>
+      <div class="fbtns"><button class="btn" type="submit" id="save">Enregistrer</button><button type="button" id="reset">Vider</button><button type="button" id="openset">Paramètres</button><button type="button" id="openntf">Notifications</button><button type="button" id="logout">Se déconnecter</button></div>
+    </form>
+  </aside>
+</main>
+<footer class="foot band"><span class="mark" aria-hidden="true"></span>ShipLog</footer>
+<div class="toast" id="toast" role="status"></div>
+
+<style>
+/* étiquettes cliquables (patchnotes) */
+button.comp{width:100%;min-height:0;border:0;text-align:left;font-size:14px;line-height:inherit;cursor:pointer}
+button.comp:hover,button.chip:hover{box-shadow:inset 0 0 0 2px var(--blue)}
+button.chip{border:0;min-height:0;font-size:14px;line-height:inherit;cursor:pointer}
+.pn{font-size:11px;font-weight:500;padding:1px 7px;border-radius:99px;background:var(--blue);color:var(--on);margin-left:6px;vertical-align:1px;font-family:Roboto,sans-serif}
+button.comp.hasnote{justify-content:flex-start;align-items:center}button.comp.hasnote .v{margin-left:auto}
+/* fenêtre de patchnote */
+#pn{border:0;border-radius:18px;padding:0;width:min(760px,calc(100vw - 32px));max-height:85vh;overflow:auto;background:var(--bg);color:var(--ink);box-shadow:0 20px 60px rgba(0,0,0,.35)}
+#pn::backdrop{background:rgba(13,20,32,.55)}
+.pnin{padding:clamp(16px,3vw,28px)}
+.pnhead{display:flex;justify-content:space-between;align-items:center;gap:12px;position:sticky;top:0;background:var(--bg);padding-bottom:8px;border-bottom:1px solid var(--line)}
+.pnhead button{padding:0;width:44px;font-size:22px;flex:none}
+.md{line-height:1.6;overflow-wrap:anywhere}
+.md h3,.md h4,.md h5,.md h6{margin:1.1em 0 .4em}.md h3{font-size:24px}.md h4{font-size:20px}.md h5,.md h6{font-size:17px}
+.md p,.md ul,.md ol,.md pre,.md blockquote{margin:0 0 .8em}
+.md code{font-family:"Roboto Mono",monospace;font-size:.9em;background:var(--soft);padding:1px 5px;border-radius:5px}
+.md pre{background:var(--soft);padding:12px;border-radius:10px;overflow:auto}.md pre code{padding:0;background:none}
+.md blockquote{border-left:4px solid var(--blue);padding-left:12px;color:var(--mut)}
+.md a{color:var(--blue)}.md hr{border:0;border-top:1px solid var(--line);margin:1.2em 0}
+</style>
+<dialog id="pn" aria-labelledby="pntitle">
+  <div class="pnin">
+    <div class="pnhead"><h2 id="pntitle" class="mono" style="font-size:22px"></h2><button type="button" id="pnclose" aria-label="Fermer">×</button></div>
+    <p class="hint" id="pnmeta"></p>
+    <div id="pnbody" class="md"></div>
+    <div class="acts" id="pnacts" hidden><button type="button" class="btn" id="pnup">Importer un fichier .md</button><button type="button" id="pndel">Supprimer la patchnote</button>
+      <input type="file" id="pnfile" accept=".md,.markdown,.txt,text/markdown,text/plain" hidden></div>
+    <p class="err" id="pnerr" role="alert"></p>
+  </div>
+</dialog>
+<style>
+/* fenêtre Paramètres (visible une fois connecté) */
+#set{border:0;border-radius:18px;padding:0;width:min(820px,calc(100vw - 32px));max-height:90vh;overflow:auto;background:var(--bg);color:var(--ink);box-shadow:0 20px 60px rgba(0,0,0,.35)}
+#set::backdrop{background:rgba(13,20,32,.55)}
+#set form{border:0;border-radius:0;background:none}
+#set fieldset{border:1px solid var(--line);border-radius:14px;margin:16px 0 0;padding:4px 16px 16px}
+#set legend{font:600 18px/1 "League Spartan",sans-serif;padding:0 6px}
+.colrow{display:flex;gap:10px;align-items:center}
+.colrow input[type=color]{width:64px;height:44px;padding:2px;border:1px solid var(--line);border-radius:10px;background:var(--bg)}
+.logoprev{max-height:56px;max-width:180px;object-fit:contain;background:var(--blue);padding:6px;border-radius:8px}
+.erow{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr) minmax(0,1fr) 44px 44px 44px;gap:6px;margin-bottom:6px;align-items:center}
+.erow button{padding:0}
+.erow .req{font-size:12px;color:var(--mut)}
+.ehead{font-size:12px;color:var(--mut);margin-bottom:4px}
+.setfoot{position:sticky;bottom:0;background:var(--bg);padding-top:8px;border-top:1px solid var(--line);margin-top:16px}
+</style>
+<dialog id="set" aria-labelledby="settitle">
+  <form id="sf" class="pnin" novalidate>
+    <div class="pnhead"><h2 id="settitle" style="font-size:26px">Paramètres</h2><button type="button" id="setclose" aria-label="Fermer">×</button></div>
+    <p class="hint">Ces réglages s'appliquent à tout le monde dès l'enregistrement. Détails : docs/fr/configuration.md.</p>
+
+    <fieldset><legend>Produit</legend>
+      <label for="sprod">Nom du produit</label>
+      <input class="in" id="sprod" maxlength="60" required>
+      <label for="scomp">Composants par défaut</label>
+      <textarea class="in mono" id="scomp" rows="6" placeholder="api&#10;web"></textarea>
+      <p class="hint">Un composant par ligne, dans l'ordre d'affichage (50 au maximum). Ils préremplissent une nouvelle release quand l'historique est vide ; on peut toujours en ajouter d'autres dans le formulaire.</p>
+    </fieldset>
+
+    <fieldset><legend>Apparence</legend>
+      <label for="scol">Couleur principale</label>
+      <div class="colrow"><input type="color" id="scol" aria-label="Couleur principale"><span class="mono" id="scoltxt"></span></div>
+      <p class="hint">Bandeau, boutons et badge prod. Le texte posé dessus passe en blanc ou en sombre selon le contraste.</p>
+      <label for="slogo">Logo</label>
+      <input class="in mono" id="slogo" maxlength="500" placeholder="https://exemple.fr/logo.png ou /logo.png">
+      <p class="hint">URL https, chemin sur ce site, ou image importée (PNG, JPEG ou WebP, 200 Ko max ; SVG refusé). Vide : pas de logo.</p>
+      <div class="acts" style="margin-top:8px;align-items:center"><img id="slogoprev" class="logoprev" alt="Aperçu du logo" hidden>
+        <button type="button" id="slogoup">Importer une image</button><button type="button" id="slogodel">Retirer le logo</button>
+        <input type="file" id="slogofile" accept="image/png,image/jpeg,image/webp" hidden></div>
+    </fieldset>
+
+    <fieldset><legend>Numérotation suggérée</legend>
+      <div class="row2">
+        <div><label for="stpl">Numéro de release</label><input class="in mono" id="stpl" maxlength="60" required></div>
+        <div><label for="sver">Première version du produit</label><input class="in mono" id="sver" maxlength="40"></div>
+      </div>
+      <p class="hint">Jetons : <span class="mono">{AAAA}</span> année, <span class="mono">{MM}</span> mois, <span class="mono">{N}</span> compteur (obligatoire, séparé par environnement), <span class="mono">{ENV}</span> suffixe de l'environnement. Ce n'est qu'une suggestion : aucun format n'est imposé à la saisie. La version proposée sert quand l'historique est vide.</p>
+      <p class="hint" id="stplprev"></p>
+    </fieldset>
+
+    <fieldset><legend>Environnements</legend>
+      <p class="hint" style="margin-bottom:8px">dev et prod sont obligatoires (libellé modifiable). L'identifiant d'un environnement existant ne change pas ; un environnement encore utilisé par des releases ne peut pas être supprimé. L'ordre est celui des listes de statuts.</p>
+      <div class="erow ehead"><span>Identifiant</span><span>Libellé</span><span>Suffixe</span><span></span><span></span><span></span></div>
+      <div id="senvs"></div>
+      <button type="button" id="saddenv">+ Ajouter un environnement</button>
+    </fieldset>
+
+    <div class="setfoot">
+      <p class="err" id="serr" role="alert"></p>
+      <div class="fbtns" style="margin-top:6px"><button class="btn" type="submit" id="ssave">Enregistrer les paramètres</button><button type="button" id="scancel">Annuler</button></div>
+    </div>
+  </form>
+</dialog>
+<style>
+/* fenêtres Notifications (listes de destinataires) et Notifier (envoi confirmé), visibles une fois connecté */
+#ntf,#snd{border:0;border-radius:18px;padding:0;width:min(880px,calc(100vw - 32px));max-height:90vh;overflow:auto;background:var(--bg);color:var(--ink);box-shadow:0 20px 60px rgba(0,0,0,.35)}
+#ntf::backdrop,#snd::backdrop{background:rgba(13,20,32,.55)}
+#ntf form{border:1px solid var(--line);border-radius:14px;background:var(--soft);margin-top:12px}
+.ncard{border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:8px;display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}
+.ncard b{font-size:17px}.ncard .hint{margin:0;flex:1 1 200px}
+.ncard .acts button{min-height:40px;font-size:14px}
+.drow{display:grid;grid-template-columns:120px minmax(0,2fr) minmax(0,1fr) auto 44px;gap:6px;margin-bottom:6px;align-items:center}
+.drow button{padding:0 10px;font-size:14px}.drow button[data-r=del]{padding:0;font-size:20px}
+.drow input[readonly]{color:var(--mut)}
+@media(max-width:700px){.drow{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.drow .dv{grid-column:1/-1}}
+.tbl{width:100%;border-collapse:collapse;font-size:14px;margin:8px 0}
+.tbl th,.tbl td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top;overflow-wrap:anywhere}
+.tbl .ok{color:#0a7a4f;font-weight:500}.tbl .ko{color:#c0262d;font-weight:500}
+.chk{display:flex;gap:10px;align-items:center;font-weight:400;margin:6px 0;font-size:15px}
+.chk input{width:20px;height:20px;flex:none}
+.prev{border:1px solid var(--line);border-radius:12px;margin-top:8px;overflow:hidden}
+.prev pre{margin:0;padding:12px;max-height:340px;overflow:auto;white-space:pre-wrap;font:13px/1.5 "Roboto Mono",monospace;background:var(--soft)}
+.prev iframe{width:100%;height:420px;border:0;background:#fff;display:block}
+.tabs{display:flex;gap:6px;margin-top:10px}.tabs button{min-height:36px;font-size:14px}.tabs button[aria-pressed=true]{background:var(--blue);color:var(--on);border-color:var(--blue)}
+</style>
+<dialog id="ntf" aria-labelledby="ntftitle">
+  <div class="pnin">
+    <div class="pnhead"><h2 id="ntftitle" style="font-size:26px">Notifications</h2><button type="button" id="ntfclose" aria-label="Fermer">×</button></div>
+    <p class="hint">Listes de destinataires à prévenir lors d'une mise en production : adresses e-mail, webhooks génériques, canaux Teams ou Slack. L'envoi est toujours confirmé : au passage en prod, une fenêtre propose les listes et montre le message. Détails : docs/fr/notifications.md.</p>
+    <p class="hint" id="ntfsmtp"></p>
+    <div id="ntflists" style="margin-top:12px"></div>
+    <button type="button" id="ntfadd">+ Nouvelle liste</button>
+    <form id="ntfedit" class="pnin" novalidate hidden>
+      <h3 id="ntfedtitle" style="font-size:20px">Nouvelle liste</h3>
+      <label for="ntfname">Nom de la liste</label>
+      <input class="in" id="ntfname" maxlength="60" placeholder="Équipe interne, Clients…" required>
+      <label>Destinataires</label>
+      <p class="hint" style="margin-bottom:8px">E-mail : une adresse. Webhook, Teams, Slack : l'URL https fournie par l'outil (secret, affichée masquée une fois enregistrée ; pour la changer, retire la ligne et ajoutes-en une). Libellé facultatif (nom affiché).</p>
+      <div id="ntfrows"></div>
+      <button type="button" id="ntfaddrow">+ Ajouter un destinataire</button>
+      <p class="err" id="ntferr" role="alert"></p>
+      <div class="fbtns"><button class="btn" type="submit" id="ntfsave">Enregistrer la liste</button><button type="button" id="ntfcancel">Annuler</button></div>
+    </form>
+    <h3 style="font-size:20px;margin-top:24px">Derniers envois</h3>
+    <div id="ntfhist"></div>
+  </div>
+</dialog>
+<dialog id="snd" aria-labelledby="sndtitle">
+  <div class="pnin">
+    <div class="pnhead"><h2 id="sndtitle" style="font-size:26px">Notifier la mise en prod</h2><button type="button" id="sndclose" aria-label="Fermer">×</button></div>
+    <p id="sndintro"></p>
+    <div id="sndchoose">
+      <h3 style="font-size:18px;margin-top:8px">Listes à prévenir</h3>
+      <div id="sndlists"></div>
+      <p class="hint" id="sndwarn"></p>
+      <h3 style="font-size:18px;margin-top:16px">Aperçu du message</h3>
+      <p style="margin:6px 0"><b>Sujet :</b> <span id="sndsubj"></span></p>
+      <div class="tabs" role="group" aria-label="Format de l'aperçu"><button type="button" id="sndtabtxt" aria-pressed="true">Texte</button><button type="button" id="sndtabhtml" aria-pressed="false">E-mail HTML</button></div>
+      <div class="prev"><pre id="sndpre">Chargement…</pre><iframe id="sndframe" title="Aperçu de l'e-mail" sandbox="" hidden></iframe></div>
+      <p class="hint">Webhooks, Teams et Slack reçoivent le même contenu, mis en forme pour chaque outil. Un e-mail distinct part pour chaque adresse : aucun destinataire ne voit les autres.</p>
+    </div>
+    <div id="sndres" hidden></div>
+    <p class="err" id="snderr" role="alert"></p>
+    <div class="fbtns"><button class="btn" type="button" id="sndgo" disabled>Envoyer</button><button type="button" id="sndnone">Ne notifier personne</button></div>
+  </div>
+</dialog>
+<script src="markdown.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

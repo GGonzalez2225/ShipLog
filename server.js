@@ -1,0 +1,577 @@
+"use strict";
+// ShipLog : suivi des releases d'un produit, serveur sans dépendance (Node.js >= 20).
+// Lecture libre, écriture protégée par mot de passe (cookie de session signé).
+// Le produit (nom, composants, environnements, apparence, numérotation) se règle dans
+// data/settings.json, modifiable depuis la page Paramètres (voir docs/configuration.md).
+
+const http = require("node:http");
+const fs = require("node:fs");
+const fsp = require("node:fs/promises");
+const path = require("node:path");
+const crypto = require("node:crypto");
+const { createNotificationsApi } = require("./lib/notifications-api.js");
+const { smtpConfigFromEnv } = require("./lib/smtp.js");
+
+const PORT = Number(process.env.PORT) || 3000;
+const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(__dirname, "data"));
+const DATA_FILE = path.join(DATA_DIR, "releases.json");
+const NOTES_FILE = path.join(DATA_DIR, "patchnotes.json");
+const SETTINGS_FILE = path.join(DATA_DIR, "settings.json");
+const LOGO_FILE = path.join(DATA_DIR, "logo"); // image importée (PNG, JPEG ou WebP), type détecté à la lecture
+const MAX_NOTE = 200 * 1024; // caractères Markdown par patchnote
+const MAX_LOGO = 200 * 1024; // octets
+// Dossier d'amorçage : copié dans DATA_DIR au premier démarrage (fichier par fichier, s'il manque).
+const SEED_DIR = path.resolve(process.env.SEED_DIR || path.join(__dirname, "seed"));
+const SEED_FILE = path.join(SEED_DIR, "releases.json");
+const SETTINGS_SEED = path.join(SEED_DIR, "settings.json");
+const PUBLIC_DIR = path.join(__dirname, "public");
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || "";
+const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString("hex");
+const SESSION_HOURS = Number(process.env.SESSION_HOURS) || 12;
+const COOKIE_SECURE = /^(1|true|yes)$/i.test(process.env.COOKIE_SECURE || "");
+// true seulement derrière UN reverse proxy de confiance, seul point d'entrée du service.
+const TRUST_PROXY = /^(1|true|yes)$/i.test(process.env.TRUST_PROXY || "");
+const COOKIE = "shiplog_session";
+// Statut spécial (ancienne prod), hors liste des environnements configurés.
+const RETIREE = "retirée";
+// Notifications de mise en prod (docs/notifications.md) : SMTP et URL publique viennent de l'environnement.
+const PUBLIC_URL = publicUrl(process.env.PUBLIC_URL);
+// RÉSERVÉ AUX TESTS : autorise les webhooks en http:// et vers 127.0.0.1 / localhost. Jamais en production.
+const NOTIFY_ALLOW_INSECURE_LOCAL = /^(1|true|yes)$/i.test(process.env.NOTIFY_ALLOW_INSECURE_LOCAL || "");
+let SMTP = null;
+try { SMTP = smtpConfigFromEnv(process.env); } catch (e) { console.warn("[warn] Configuration SMTP ignorée : " + e.message); }
+function publicUrl(v) {
+  if (!v) return "";
+  try { const u = new URL(v); if (/^https?:$/.test(u.protocol) && !u.username && !u.password) return u.href.replace(/\/+$/, ""); } catch { /* invalide */ }
+  console.warn("[warn] PUBLIC_URL ignorée : URL http(s) attendue.");
+  return "";
+}
+
+// Réglages par défaut, génériques. La configuration d'une instance réelle vient de seed/settings.json
+// (copié au premier démarrage) puis de la page Paramètres.
+const DEFAULT_SETTINGS = Object.freeze({
+  produit: "Mon produit",
+  composants: ["api", "web", "base-de-donnees"],
+  couleur: "#2563eb",
+  logo: "",
+  numerotation: { release: "{AAAA}.{MM}.{N}{ENV}", version: "1.0.0" },
+  environnements: [
+    { id: "dev", libelle: "dev", suffixe: "-dev" },
+    { id: "staging", libelle: "staging", suffixe: "-staging" },
+    { id: "prod", libelle: "prod", suffixe: "" },
+  ],
+});
+// Environnements obligatoires : la logique (saisie par défaut en dev, une seule prod, « Mettre en prod ») en dépend.
+const ENV_REQUIS = ["dev", "prod"];
+
+if (!ADMIN_PASSWORD) console.warn("[warn] ADMIN_PASSWORD non défini : la saisie est désactivée (lecture seule).");
+if (NOTIFY_ALLOW_INSECURE_LOCAL) console.warn("[warn] NOTIFY_ALLOW_INSECURE_LOCAL actif : webhooks http:// et locaux autorisés (tests uniquement).");
+if (!process.env.SESSION_SECRET) console.warn("[warn] SESSION_SECRET non défini : les sessions seront perdues à chaque redémarrage.");
+
+// ---------- stockage (fichier JSON, écriture atomique et sérialisée) ----------
+let releases = [];
+// Patchnotes : tableau plat [{ composant, version, markdown, maj }], une par composant et version.
+// Tableau plutôt qu'objet indexé par nom : pas de risque avec un composant nommé « __proto__ ».
+let notes = [];
+// Réglages courants (forme validée par validSettings, plus « maj »).
+let settings = null;
+let queue = Promise.resolve();
+
+// À réutiliser côté serveur (API, notifications…) plutôt que de relire settings.json.
+const envIds = () => settings.environnements.map(e => e.id);
+const envLabel = id => id === RETIREE ? RETIREE : (settings.environnements.find(e => e.id === id) || { libelle: id }).libelle;
+
+function loadStore() {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  loadSettings();
+  if (!fs.existsSync(DATA_FILE)) {
+    const seed = fs.existsSync(SEED_FILE) ? fs.readFileSync(SEED_FILE, "utf8") : "[]";
+    fs.writeFileSync(DATA_FILE, seed);
+    console.log("[info] Fichier de données créé :", DATA_FILE);
+  }
+  const parsed = JSON.parse(fs.readFileSync(DATA_FILE, "utf8"));
+  releases = Array.isArray(parsed) ? parsed : [];
+  if (fs.existsSync(NOTES_FILE)) {
+    const n = JSON.parse(fs.readFileSync(NOTES_FILE, "utf8"));
+    notes = Array.isArray(n) ? n : [];
+  }
+}
+
+// Migration douce : une instance sans settings.json reçoit seed/settings.json (ou les réglages par défaut).
+function loadSettings() {
+  if (!fs.existsSync(SETTINGS_FILE)) {
+    const seed = fs.existsSync(SETTINGS_SEED) ? fs.readFileSync(SETTINGS_SEED, "utf8") : JSON.stringify(DEFAULT_SETTINGS, null, 2);
+    fs.writeFileSync(SETTINGS_FILE, seed);
+    console.log("[info] Fichier de réglages créé :", SETTINGS_FILE);
+  }
+  let parsed;
+  try { parsed = JSON.parse(fs.readFileSync(SETTINGS_FILE, "utf8")); } catch { parsed = null; }
+  const v = validSettings(parsed);
+  // Comme pour releases.json : on refuse de démarrer plutôt que d'écraser un fichier peut-être récupérable.
+  if (v.error) throw new Error("Réglages invalides dans " + SETTINGS_FILE + " : " + v.error);
+  settings = { ...v.value, maj: typeof parsed.maj === "string" ? parsed.maj : null };
+}
+
+// Écriture atomique (fichier .tmp puis rename) et sérialisée (file de promesses) ; data : chaîne ou Buffer.
+function enqueue(fn) {
+  // .catch : une écriture ratée ne doit pas bloquer définitivement les suivantes.
+  queue = queue.catch(() => {}).then(fn);
+  return queue;
+}
+function writeAtomic(file, data) {
+  return enqueue(async () => {
+    const tmp = file + ".tmp";
+    await fsp.writeFile(tmp, data);
+    await fsp.rename(tmp, file);
+  });
+}
+const writeJson = (file, value) => writeAtomic(file, JSON.stringify(value, null, 2));
+const persist = () => writeJson(DATA_FILE, releases);
+const persistNotes = () => writeJson(NOTES_FILE, notes);
+const persistSettings = () => writeJson(SETTINGS_FILE, settings);
+
+// ---------- sessions ----------
+const b64 = s => Buffer.from(s).toString("base64url");
+// Clé de signature dérivée du secret ET du mot de passe : changer ADMIN_PASSWORD (puis redémarrer)
+// invalide toutes les sessions en cours, par exemple quand une personne quitte l'équipe.
+const SIGNING_KEY = crypto.createHmac("sha256", SESSION_SECRET).update("session:" + ADMIN_PASSWORD).digest();
+const sign = s => crypto.createHmac("sha256", SIGNING_KEY).update(s).digest("base64url");
+
+function makeToken() {
+  const payload = b64(JSON.stringify({ exp: Date.now() + SESSION_HOURS * 3600e3 }));
+  return payload + "." + sign(payload);
+}
+function validToken(tok) {
+  if (!tok || !tok.includes(".")) return false;
+  const [payload, sig] = tok.split(".");
+  // Comparaison sur les octets : à longueur de chaîne égale, des caractères multi-octets feraient lever timingSafeEqual.
+  const a = Buffer.from(sig), b = Buffer.from(sign(payload));
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return false;
+  try { return JSON.parse(Buffer.from(payload, "base64url").toString()).exp > Date.now(); } catch { return false; }
+}
+function cookies(req) {
+  const out = {};
+  for (const part of (req.headers.cookie || "").split(";")) {
+    const i = part.indexOf("=");
+    if (i > 0) { try { out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim()); } catch { /* cookie mal encodé : ignoré */ } }
+  }
+  return out;
+}
+const isAuthed = req => validToken(cookies(req)[COOKIE]);
+function sessionCookie(value, maxAge) {
+  return `${COOKIE}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${COOKIE_SECURE ? "; Secure" : ""}`;
+}
+function passwordOk(given) {
+  const a = crypto.createHash("sha256").update(String(given || "")).digest();
+  const b = crypto.createHash("sha256").update(ADMIN_PASSWORD).digest();
+  return ADMIN_PASSWORD.length > 0 && crypto.timingSafeEqual(a, b);
+}
+
+// IP du client. Derrière un proxy, la connexion vient du proxy : on prend alors la DERNIÈRE entrée
+// de X-Forwarded-For, celle que le proxy ajoute lui-même (les entrées de gauche sont falsifiables).
+function clientIp(req) {
+  const direct = req.socket.remoteAddress || "?";
+  if (!TRUST_PROXY) return direct;
+  const xff = String(req.headers["x-forwarded-for"] || "").split(",").map(s => s.trim()).filter(Boolean);
+  return xff.length ? xff[xff.length - 1] : direct;
+}
+
+// Limite : 5 échecs de connexion par IP sur 15 minutes.
+const failures = new Map();
+function tooManyFailures(ip) {
+  const f = failures.get(ip);
+  if (!f) return false;
+  if (Date.now() - f.since > 15 * 60e3) { failures.delete(ip); return false; }
+  return f.count >= 5;
+}
+function addFailure(ip) {
+  // Purge des entrées expirées pour que la table ne grossisse pas indéfiniment.
+  if (failures.size > 10000) for (const [k, f] of failures) if (Date.now() - f.since > 15 * 60e3) failures.delete(k);
+  const f = failures.get(ip);
+  if (!f || Date.now() - f.since > 15 * 60e3) failures.set(ip, { count: 1, since: Date.now() });
+  else f.count++;
+}
+
+// ---------- validation ----------
+const str = (v, max) => typeof v === "string" && v.trim().length > 0 && v.length <= max;
+function validRelease(b) {
+  if (!b || typeof b !== "object") return "Corps invalide.";
+  if (!str(b.release, 60)) return "Numéro de release manquant ou trop long.";
+  // Sinon l'id de l'URL (avec espaces) et l'id stocké (trimé) divergent : doublons possibles.
+  if (b.release !== b.release.trim()) return "Le numéro de release ne doit ni commencer ni finir par un espace.";
+  if (!str(b.version, 40)) return "Version " + settings.produit + " manquante.";
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(b.date || "")) return "Date invalide.";
+  const statuts = [...envIds(), RETIREE];
+  if (!statuts.includes(b.statut)) return "Statut invalide. Statuts possibles : " + statuts.join(", ") + ".";
+  if (!b.composants || typeof b.composants !== "object" || Array.isArray(b.composants)) return "Composants invalides.";
+  const entries = Object.entries(b.composants);
+  if (!entries.length || entries.length > 50) return "Entre 1 et 50 composants.";
+  for (const [k, v] of entries) if (!str(k, 80) || !str(v, 60)) return "Composant ou version invalide : " + k;
+  if (b.notes != null && (typeof b.notes !== "string" || b.notes.length > 2000)) return "Notes trop longues.";
+  return null;
+}
+
+// ---------- validation des réglages ----------
+const CTRL = /[\u0000-\u001f\u007f]/;
+const ENV_ID = /^[a-z][a-z0-9-]{0,29}$/;      // slug stable, sert aussi de classe CSS
+const SUFFIXE = /^[A-Za-z0-9._+-]{0,20}$/;
+const COULEUR = /^#[0-9a-fA-F]{6}$/;          // forme stricte : aucune injection CSS possible
+const JETONS = /\{(AAAA|MM|N|ENV)\}/g;
+
+// Logo : vide, URL https (sans identifiants) ou chemin relatif au site (« /… », pas « //… »).
+function validLogo(v) {
+  if (v === "") return true;
+  if (typeof v !== "string" || v.length > 500 || CTRL.test(v) || /[\s"'<>\\`]/.test(v)) return false;
+  if (v.startsWith("/")) return !v.startsWith("//");
+  try { const u = new URL(v); return u.protocol === "https:" && !u.username && !u.password; } catch { return false; }
+}
+// Gabarit du numéro de release suggéré : {N} une fois exactement, {ENV} au plus une fois.
+function templateProblem(t) {
+  if (typeof t !== "string" || !t.trim() || t.length > 60) return "Gabarit de numéro de release manquant ou trop long (60 caractères max).";
+  if (t.split("{N}").length !== 2) return "Le gabarit de numéro de release doit contenir {N} exactement une fois.";
+  if (t.split("{ENV}").length > 2) return "Le gabarit de numéro de release contient {ENV} plusieurs fois.";
+  if (!/^[A-Za-z0-9._+-]*$/.test(t.replace(JETONS, ""))) return "Gabarit : seuls les jetons {AAAA} {MM} {N} {ENV}, les lettres, les chiffres et . _ + - sont permis.";
+  return null;
+}
+// Renvoie { error } ou { value } (réglages normalisés : espaces retirés, champs inconnus ignorés).
+function validSettings(b) {
+  const ko = error => ({ error });
+  if (!b || typeof b !== "object" || Array.isArray(b)) return ko("Corps invalide.");
+  if (!str(b.produit, 60) || CTRL.test(b.produit)) return ko("Nom du produit manquant ou trop long (60 caractères max).");
+  if (!Array.isArray(b.composants) || b.composants.length > 50) return ko("Composants par défaut : une liste de 50 au maximum.");
+  const composants = [];
+  for (const c of b.composants) {
+    if (!str(c, 80) || CTRL.test(c)) return ko("Nom de composant invalide (1 à 80 caractères).");
+    if (composants.includes(c.trim())) return ko("Composant en double : " + c.trim());
+    composants.push(c.trim());
+  }
+  if (typeof b.couleur !== "string" || !COULEUR.test(b.couleur)) return ko("Couleur invalide : format #rrggbb attendu.");
+  if (!validLogo(b.logo)) return ko("Logo invalide : URL https://…, chemin commençant par / ou vide.");
+  const n = b.numerotation;
+  if (!n || typeof n !== "object" || Array.isArray(n)) return ko("Numérotation invalide.");
+  const tp = templateProblem(n.release); if (tp) return ko(tp);
+  if (typeof n.version !== "string" || n.version.length > 40 || CTRL.test(n.version)) return ko("Suggestion de version invalide (40 caractères max).");
+  const envs = b.environnements;
+  if (!Array.isArray(envs) || envs.length < 2 || envs.length > 10) return ko("Entre 2 et 10 environnements.");
+  const out = [];
+  for (const e of envs) {
+    if (!e || typeof e !== "object" || Array.isArray(e)) return ko("Environnement invalide.");
+    if (typeof e.id !== "string" || !ENV_ID.test(e.id)) return ko("Identifiant d'environnement invalide : minuscules, chiffres et tirets, commençant par une lettre (30 max).");
+    if (!str(e.libelle, 40) || CTRL.test(e.libelle)) return ko("Libellé manquant ou trop long (40 max) pour l'environnement " + e.id + ".");
+    if (typeof e.suffixe !== "string" || !SUFFIXE.test(e.suffixe)) return ko("Suffixe invalide pour l'environnement " + e.id + " : lettres, chiffres, . _ + - (20 max).");
+    const libelle = e.libelle.trim();
+    if (out.some(x => x.id === e.id)) return ko("Environnement en double : " + e.id);
+    if (out.some(x => x.libelle.toLowerCase() === libelle.toLowerCase())) return ko("Libellé d'environnement en double : " + libelle);
+    if (out.some(x => x.suffixe === e.suffixe)) return ko("Deux environnements ont le même suffixe : leurs numéros se confondraient.");
+    out.push({ id: e.id, libelle, suffixe: e.suffixe });
+  }
+  for (const id of ENV_REQUIS) if (!out.some(e => e.id === id)) return ko("L'environnement « " + id + " » est obligatoire.");
+  return { value: {
+    produit: b.produit.trim(), composants, couleur: b.couleur.toLowerCase(), logo: b.logo,
+    numerotation: { release: n.release, version: n.version.trim() }, environnements: out,
+  } };
+}
+
+// Type d'une image importée, d'après ses premiers octets (jamais d'après ce que dit le client). SVG refusé.
+function imageType(buf) {
+  if (buf.length > 8 && buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return "image/png";
+  if (buf.length > 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return "image/jpeg";
+  if (buf.length > 12 && buf.toString("latin1", 0, 4) === "RIFF" && buf.toString("latin1", 8, 12) === "WEBP") return "image/webp";
+  return null;
+}
+// Couleur du texte posé sur la couleur principale : blanc ou ardoise, selon le meilleur contraste (WCAG).
+function onColor(hex) {
+  const lin = c => { c /= 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+  const [r, g, b] = [1, 3, 5].map(i => lin(parseInt(hex.slice(i, i + 2), 16)));
+  const L = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  return 1.05 / (L + 0.05) >= (L + 0.05) / 0.0737 ? "#ffffff" : "#1d2b3a";
+}
+const escHtml = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+// ---------- HTTP ----------
+function send(res, status, body, headers = {}) {
+  const json = body === undefined ? "" : JSON.stringify(body);
+  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", ...headers });
+  res.end(json);
+}
+function readBody(req, max = 100 * 1024) {
+  return new Promise((resolve, reject) => {
+    let size = 0; const chunks = [];
+    req.on("data", c => { size += c.length; if (size > max) { reject(new Error("too_large")); req.destroy(); } else chunks.push(c); });
+    req.on("end", () => { try { resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : {}); } catch { reject(new Error("bad_json")); } });
+    req.on("error", reject);
+  });
+}
+
+// img-src : en plus du site, seule l'origine du logo configuré (URL https) est autorisée, pas tout https.
+function securityHeaders() {
+  let img = "'self' data:";
+  if (settings.logo.startsWith("https://")) { try { img += " " + new URL(settings.logo).origin; } catch { /* validé à l'écriture */ } }
+  return {
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "same-origin",
+    "Content-Security-Policy": `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src ${img}; connect-src 'self'; frame-ancestors 'none'`,
+  };
+}
+// Page d'accueil : nom du produit dans <title> et couleur principale injectés dès le premier rendu (pas de flash).
+// Valeurs sûres : nom échappé, couleur validée (#rrggbb). Remplacements par fonction : « $ » n'est pas interprété.
+function renderIndex(html) {
+  return html
+    .replace("<title>Releases</title>", () => "<title>Releases " + escHtml(settings.produit) + "</title>")
+    .replace("</head>", () => `<style id="theme">:root{--blue:${settings.couleur};--on:${onColor(settings.couleur)}}</style>\n</head>`);
+}
+const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon", ".webmanifest": "application/manifest+json" };
+
+async function serveStatic(req, res, pathname) {
+  let rel;
+  try { rel = pathname === "/" ? "index.html" : decodeURIComponent(pathname).replace(/^\/+/, ""); } catch { return send(res, 404, { error: "Introuvable" }); }
+  const file = path.join(PUBLIC_DIR, rel);
+  if (!file.startsWith(PUBLIC_DIR + path.sep)) return send(res, 404, { error: "Introuvable" });
+  try {
+    let data = await fsp.readFile(file);
+    if (rel === "index.html") data = renderIndex(data.toString("utf8"));
+    res.writeHead(200, { "Content-Type": MIME[path.extname(file)] || "application/octet-stream", "Cache-Control": "no-cache", ...securityHeaders() });
+    res.end(req.method === "HEAD" ? undefined : data);
+  } catch { send(res, 404, { error: "Introuvable" }); }
+}
+
+async function handle(req, res) {
+  const url = new URL(req.url, "http://localhost");
+  const p = url.pathname;
+  const ip = clientIp(req);
+
+  if (p === "/api/health") return send(res, 200, { ok: true });
+  if (p === "/api/me" && req.method === "GET") return send(res, 200, { authenticated: isAuthed(req), writable: ADMIN_PASSWORD.length > 0 });
+  if (p === "/api/releases" && req.method === "GET") return send(res, 200, releases);
+
+  if (p === "/api/login" && req.method === "POST") {
+    if (!ADMIN_PASSWORD) return send(res, 503, { error: "Saisie désactivée : ADMIN_PASSWORD n'est pas configuré." });
+    if (tooManyFailures(ip)) return send(res, 429, { error: "Trop de tentatives. Réessaie dans 15 minutes." });
+    const body = await readBody(req).catch(() => ({}));
+    if (!passwordOk(body.password)) { addFailure(ip); return send(res, 401, { error: "Mot de passe incorrect." }); }
+    failures.delete(ip);
+    return send(res, 200, { ok: true }, { "Set-Cookie": sessionCookie(makeToken(), SESSION_HOURS * 3600) });
+  }
+  if (p === "/api/logout" && req.method === "POST") return send(res, 200, { ok: true }, { "Set-Cookie": sessionCookie("", 0) });
+
+  if (p === "/api/prod" || p.startsWith("/api/prod/")) return handleProd(req, res, p);
+
+  if (p === "/api/settings") return handleSettings(req, res);
+  if (p === "/api/logo") return handleLogo(req, res);
+
+  if (await notifications.handle(req, res, p)) return;
+
+  if (p === "/api/patchnotes" && req.method === "GET") return send(res, 200, notes.map(({ composant, version, maj }) => ({ composant, version, maj })));
+  const pm = p.match(/^\/api\/patchnotes\/([^/]+)\/([^/]+)$/);
+  if (pm) return handleNote(req, res, pm);
+
+  const m = p.match(/^\/api\/releases\/(.+)$/);
+  if (m && (req.method === "PUT" || req.method === "DELETE")) {
+    if (!isAuthed(req)) return send(res, 401, { error: "Connexion requise." });
+    if (req.method === "PUT" && !(req.headers["content-type"] || "").startsWith("application/json")) return send(res, 415, { error: "JSON attendu." });
+    let id;
+    try { id = decodeURIComponent(m[1]); } catch { return send(res, 400, { error: "URL invalide." }); }
+    const idx = releases.findIndex(r => r.release === id);
+
+    if (req.method === "DELETE") {
+      if (idx < 0) return send(res, 404, { error: "Release introuvable." });
+      releases.splice(idx, 1);
+      await persist();
+      return send(res, 200, { ok: true });
+    }
+
+    let body;
+    try { body = await readBody(req); } catch { return send(res, 400, { error: "Corps JSON invalide." }); }
+    const problem = validRelease(body);
+    if (problem) return send(res, 400, { error: problem });
+    if (body.release !== id) return send(res, 400, { error: "Le numéro de release ne correspond pas à l'URL." });
+    if (body.create && idx >= 0) return send(res, 409, { error: "La release " + id + " existe déjà." });
+
+    const rec = {
+      release: body.release.trim(), version: body.version.trim(), date: body.date, statut: body.statut,
+      composants: Object.fromEntries(Object.entries(body.composants).map(([k, v]) => [k.trim(), v.trim()])),
+      notes: (body.notes || "").trim(), maj: new Date().toISOString(),
+    };
+    if (rec.statut === "prod") for (const r of releases) if (r.statut === "prod" && r.release !== rec.release) r.statut = "retirée";
+    if (idx >= 0) releases[idx] = rec; else releases.push(rec);
+    await persist();
+    return send(res, idx >= 0 ? 200 : 201, rec);
+  }
+
+  if (p.startsWith("/api/")) return send(res, 404, { error: "Route inconnue." });
+  if (req.method === "GET" || req.method === "HEAD") return serveStatic(req, res, p);
+  return send(res, 405, { error: "Méthode non autorisée." });
+}
+
+// ---------- API publique de la prod (voir docs/prod-api.md) ----------
+// Lecture seule, sans session : CORS ouvert (« * ») pour qu'un dashboard hébergé ailleurs l'appelle
+// directement depuis le navigateur. Jamais d'Access-Control-Allow-Credentials : le cookie de session
+// n'est ni lu ni exposé ici. Les autres routes (login, écritures, réglages…) n'ont aucun en-tête CORS.
+const CORS = Object.freeze({
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
+  "Access-Control-Allow-Headers": "If-None-Match",
+  "Access-Control-Expose-Headers": "ETag",
+  "Access-Control-Max-Age": "86400",
+});
+const pnPath = (c, v) => "/api/patchnotes/" + encodeURIComponent(c) + "/" + encodeURIComponent(v);
+// Release en prod. Le serveur garantit qu'il n'y en a qu'une ; par prudence (données importées à la main),
+// on prend la plus récente, avec le même tri que l'interface (date puis numéro, décroissants).
+function currentProd() {
+  const prods = releases.filter(r => r.statut === "prod");
+  prods.sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")) || String(b.release).localeCompare(String(a.release), "fr", { numeric: true }));
+  return prods[0] || null;
+}
+// Description publique de la prod. « liste » : composants dans l'ordre des composants par défaut
+// (réglages), puis les autres dans l'ordre du manifeste ; « patchnote » : URL relative ou null.
+function prodBody() {
+  const r = currentProd();
+  if (!r) return { produit: settings.produit, prod: null };
+  const comp = r.composants || {};
+  const noms = [...settings.composants.filter(c => Object.hasOwn(comp, c)), ...Object.keys(comp).filter(c => !settings.composants.includes(c))];
+  const liste = noms.map(c => ({
+    composant: c, version: comp[c],
+    patchnote: notes.some(n => n.composant === c && n.version === comp[c]) ? pnPath(c, comp[c]) : null,
+  }));
+  return { produit: settings.produit, prod: { release: r.release, version: r.version, date: r.date, notes: r.notes || "", maj: r.maj || null, composants: comp, liste } };
+}
+// Réponse JSON avec ETag (empreinte du corps) : 304 sans corps si le client a déjà cette version.
+// Pas de Last-Modified : le corps dépend aussi des réglages et des patchnotes (dont les suppressions),
+// aucune date unique ne le résume de façon fiable.
+function sendCached(req, res, status, body) {
+  const json = JSON.stringify(body);
+  const etag = '"' + crypto.createHash("sha256").update(json).digest("base64url").slice(0, 27) + '"';
+  const headers = { ...CORS, "Cache-Control": "no-cache", ETag: etag, "X-Content-Type-Options": "nosniff" };
+  const inm = String(req.headers["if-none-match"] || "");
+  if (inm && inm.split(",").some(t => { t = t.trim(); return t === "*" || t.replace(/^W\//, "") === etag; })) {
+    res.writeHead(304, headers);
+    return res.end();
+  }
+  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", ...headers });
+  res.end(req.method === "HEAD" ? undefined : json);
+}
+// GET /api/prod : la prod courante (200, « prod: null » s'il n'y en a pas).
+// GET /api/prod/composants/:composant : un seul composant de la prod (404 si absent ou pas de prod).
+function handleProd(req, res, p) {
+  if (req.method === "OPTIONS") { res.writeHead(204, { ...CORS, "Content-Length": "0" }); return res.end(); }
+  const cors = { ...CORS, "X-Content-Type-Options": "nosniff" };
+  if (req.method !== "GET" && req.method !== "HEAD") return send(res, 405, { error: "Méthode non autorisée : API en lecture seule." }, { ...cors, Allow: "GET, HEAD, OPTIONS" });
+  if (p === "/api/prod") return sendCached(req, res, 200, prodBody());
+  const m = p.match(/^\/api\/prod\/composants\/([^/]+)$/);
+  if (!m) return send(res, 404, { error: "Route inconnue." }, cors);
+  let composant;
+  try { composant = decodeURIComponent(m[1]); } catch { return send(res, 400, { error: "URL invalide." }, cors); }
+  const body = prodBody();
+  if (!body.prod) return send(res, 404, { error: "Aucune release en prod." }, cors);
+  const c = body.prod.liste.find(x => x.composant === composant);
+  if (!c) return send(res, 404, { error: "Composant absent de la release en prod : " + composant }, cors);
+  return sendCached(req, res, 200, { produit: body.produit, release: body.prod.release, ...c });
+}
+
+// Patchnote d'un composant dans une version : GET libre, PUT { markdown } et DELETE protégés.
+async function handleNote(req, res, pm) {
+  let composant, version;
+  try { composant = decodeURIComponent(pm[1]); version = decodeURIComponent(pm[2]); } catch { return send(res, 400, { error: "URL invalide." }); }
+  if (!str(composant, 80) || !str(version, 60) || composant !== composant.trim() || version !== version.trim()) return send(res, 400, { error: "Composant ou version invalide." });
+  const idx = notes.findIndex(n => n.composant === composant && n.version === version);
+
+  if (req.method === "GET") return idx < 0 ? send(res, 404, { error: "Aucune patchnote pour cette version." }) : send(res, 200, notes[idx]);
+  if (req.method !== "PUT" && req.method !== "DELETE") return send(res, 405, { error: "Méthode non autorisée." });
+  if (!isAuthed(req)) return send(res, 401, { error: "Connexion requise." });
+
+  if (req.method === "DELETE") {
+    if (idx < 0) return send(res, 404, { error: "Aucune patchnote pour cette version." });
+    notes.splice(idx, 1);
+    await persistNotes();
+    return send(res, 200, { ok: true });
+  }
+
+  if (!(req.headers["content-type"] || "").startsWith("application/json")) return send(res, 415, { error: "JSON attendu." });
+  let body;
+  // marge pour l'encodage JSON (échappements, caractères multi-octets)
+  try { body = await readBody(req, MAX_NOTE * 4); }
+  catch (e) { return e.message === "too_large" ? send(res, 413, { error: "Patchnote trop volumineuse (200 Ko max)." }) : send(res, 400, { error: "Corps JSON invalide." }); }
+  if (typeof body.markdown !== "string" || !body.markdown.trim()) return send(res, 400, { error: "Patchnote vide." });
+  if (body.markdown.length > MAX_NOTE) return send(res, 413, { error: "Patchnote trop volumineuse (200 Ko max)." });
+
+  const rec = { composant, version, markdown: body.markdown, maj: new Date().toISOString() };
+  if (idx >= 0) notes[idx] = rec; else notes.push(rec);
+  await persistNotes();
+  return send(res, idx >= 0 ? 200 : 201, rec);
+}
+
+// Réglages du produit : GET libre (l'interface publique en a besoin), PUT protégé (session + JSON).
+async function handleSettings(req, res) {
+  if (req.method === "GET") return send(res, 200, settings);
+  if (req.method !== "PUT") return send(res, 405, { error: "Méthode non autorisée." });
+  if (!isAuthed(req)) return send(res, 401, { error: "Connexion requise." });
+  if (!(req.headers["content-type"] || "").startsWith("application/json")) return send(res, 415, { error: "JSON attendu." });
+  let body;
+  try { body = await readBody(req, 20 * 1024); }
+  catch (e) { return e.message === "too_large" ? send(res, 413, { error: "Réglages trop volumineux." }) : send(res, 400, { error: "Corps JSON invalide." }); }
+  const v = validSettings(body);
+  if (v.error) return send(res, 400, { error: v.error });
+  // Un environnement encore utilisé ne peut pas disparaître : ses releases auraient un statut inconnu.
+  for (const e of settings.environnements) {
+    if (v.value.environnements.some(x => x.id === e.id)) continue;
+    const n = releases.filter(r => r.statut === e.id).length;
+    if (n) return send(res, 409, { error: `Impossible de supprimer l'environnement « ${e.libelle} » : ${n} release${n > 1 ? "s l'utilisent" : " l'utilise"} encore. Change d'abord leur statut ou supprime-les.` });
+  }
+  settings = { ...v.value, maj: new Date().toISOString() };
+  await persistSettings();
+  return send(res, 200, settings);
+}
+
+// Logo importé : GET libre ; PUT { data: "<base64>" } (PNG, JPEG ou WebP, 200 Ko max) et DELETE protégés.
+async function handleLogo(req, res) {
+  if (req.method === "GET" || req.method === "HEAD") {
+    let buf;
+    try { buf = await fsp.readFile(LOGO_FILE); } catch { return send(res, 404, { error: "Aucun logo importé." }); }
+    const type = imageType(buf);
+    if (!type) return send(res, 404, { error: "Aucun logo importé." });
+    res.writeHead(200, {
+      "Content-Type": type, "Content-Length": buf.length, "Cache-Control": "no-cache",
+      "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'; sandbox",
+    });
+    return res.end(req.method === "HEAD" ? undefined : buf);
+  }
+  if (req.method !== "PUT" && req.method !== "DELETE") return send(res, 405, { error: "Méthode non autorisée." });
+  if (!isAuthed(req)) return send(res, 401, { error: "Connexion requise." });
+
+  if (req.method === "DELETE") {
+    await enqueue(() => fsp.rm(LOGO_FILE, { force: true }));
+    if (settings.logo.startsWith("/api/logo")) { settings = { ...settings, logo: "", maj: new Date().toISOString() }; await persistSettings(); }
+    return send(res, 200, settings);
+  }
+
+  if (!(req.headers["content-type"] || "").startsWith("application/json")) return send(res, 415, { error: "JSON attendu." });
+  let body;
+  // base64 : 4 caractères pour 3 octets, plus une marge pour l'enveloppe JSON
+  try { body = await readBody(req, Math.ceil(MAX_LOGO * 4 / 3) + 1024); }
+  catch (e) { return e.message === "too_large" ? send(res, 413, { error: "Image trop volumineuse (200 Ko max)." }) : send(res, 400, { error: "Corps JSON invalide." }); }
+  if (typeof body.data !== "string" || !/^[A-Za-z0-9+/]+={0,2}$/.test(body.data)) return send(res, 400, { error: "Image attendue (base64)." });
+  const buf = Buffer.from(body.data, "base64");
+  if (buf.length > MAX_LOGO) return send(res, 413, { error: "Image trop volumineuse (200 Ko max)." });
+  if (!imageType(buf)) return send(res, 400, { error: "Format refusé : PNG, JPEG ou WebP uniquement (pas de SVG)." });
+  await writeAtomic(LOGO_FILE, buf);
+  // ?v= : change à chaque import, pour que les navigateurs ne gardent pas l'ancienne image.
+  settings = { ...settings, logo: "/api/logo?v=" + Date.now(), maj: new Date().toISOString() };
+  await persistSettings();
+  return send(res, 200, settings);
+}
+
+const notifications = createNotificationsApi({
+  dataDir: DATA_DIR, send, readBody, isAuthed, writeJson,
+  getSettings: () => settings, getReleases: () => releases, getNotes: () => notes,
+  smtp: SMTP, publicUrl: PUBLIC_URL, allowInsecure: NOTIFY_ALLOW_INSECURE_LOCAL,
+});
+
+loadStore();
+notifications.load();
+for (const r of releases) if (![...envIds(), RETIREE].includes(r.statut)) console.warn(`[warn] Release ${r.release} : statut « ${r.statut} » absent des environnements configurés.`);
+const server = http.createServer((req, res) => {
+  handle(req, res).catch(err => { console.error(err); if (!res.headersSent) send(res, 500, { error: "Erreur serveur." }); });
+});
+server.listen(PORT, () => console.log(`[info] ShipLog sur http://localhost:${PORT} (données : ${DATA_FILE})`));
+for (const sig of ["SIGTERM", "SIGINT"]) process.on(sig, () => { server.close(); queue.finally(() => process.exit(0)); });

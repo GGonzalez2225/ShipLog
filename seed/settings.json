@@ -1,0 +1,21 @@
+{
+  "produit": "Nimbus",
+  "composants": [
+    "nimbus-api",
+    "nimbus-web",
+    "nimbus-worker",
+    "nimbus-mobile",
+    "postgresql"
+  ],
+  "couleur": "#7c3aed",
+  "logo": "",
+  "numerotation": {
+    "release": "{AAAA}.{MM}.{N}{ENV}",
+    "version": "1.0.0"
+  },
+  "environnements": [
+    { "id": "dev", "libelle": "dev", "suffixe": "-dev" },
+    { "id": "staging", "libelle": "staging", "suffixe": "-staging" },
+    { "id": "prod", "libelle": "prod", "suffixe": "" }
+  ]
+}

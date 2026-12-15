@@ -1,0 +1,55 @@
+<!doctype html>
+<!-- Source des images docs/images/promo-en.png et promo-fr.png (1600x900).
+     Régénérer (Chrome) : chrome --headless=new --allow-file-access-from-files --window-size=1600,900
+       --screenshot=promo-en.png "file:///<chemin>/docs/images/promo-src/promo.html#en"   (puis #fr pour promo-fr.png)
+     interface.png : capture de la démo (npm run demo). -->
+<html><head><meta charset="utf-8">
+<style>
+  html,body{margin:0;width:1600px;height:900px;overflow:hidden}
+  body{font-family:"Segoe UI",Roboto,Arial,sans-serif;color:#fff;
+    background:
+      radial-gradient(900px 600px at 78% 30%, rgba(124,58,237,.45), transparent 70%),
+      radial-gradient(700px 500px at 10% 95%, rgba(0,255,204,.16), transparent 70%),
+      linear-gradient(160deg,#0b1020 0%,#0d1420 55%,#090d18 100%);
+    position:relative}
+  /* fine grille en fond */
+  body::before{content:"";position:absolute;inset:0;
+    background-image:linear-gradient(rgba(255,255,255,.035) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.035) 1px,transparent 1px);
+    background-size:48px 48px;mask-image:linear-gradient(90deg,#000 0%,transparent 75%)}
+  .left{position:absolute;left:110px;top:0;bottom:0;width:470px;display:flex;flex-direction:column;justify-content:center}
+  .mark{width:170px;margin-bottom:34px;filter:drop-shadow(0 10px 30px rgba(124,58,237,.45))}
+  .word{width:400px;display:block;margin-bottom:30px}
+  .tag{font-size:38px;line-height:1.22;font-weight:600;letter-spacing:-.3px;margin:0 0 22px}
+  .tag b{background:linear-gradient(90deg,#00ffcc,#a78bfa);-webkit-background-clip:text;background-clip:text;color:transparent}
+  .sub{font-size:22px;line-height:1.45;color:#a3adc2;margin:0}
+  .win{position:absolute;left:660px;top:120px;width:1060px;border-radius:16px;overflow:hidden;
+    background:#161d2b;box-shadow:0 40px 100px rgba(0,0,0,.6),0 0 0 1px rgba(255,255,255,.08);
+    transform:perspective(2400px) rotateY(-9deg) rotateX(2deg);transform-origin:left center}
+  .bar{height:44px;display:flex;align-items:center;gap:9px;padding:0 18px;background:#1c2434;border-bottom:1px solid rgba(255,255,255,.06)}
+  .dot{width:13px;height:13px;border-radius:50%}
+  .url{margin-left:22px;flex:0 0 420px;height:26px;border-radius:7px;background:#121825;color:#8b95a9;font-size:14px;display:flex;align-items:center;padding-left:14px}
+  .shot{display:block;width:100%}
+  .fade{position:absolute;left:0;right:0;bottom:0;height:150px;background:linear-gradient(transparent,#0a0f1c)}
+</style></head>
+<body>
+  <div class="left">
+    <img class="mark" src="mark-white.png" alt="">
+    <img class="word" src="word-white.png" alt="">
+    <p class="tag" id="tag"></p>
+    <p class="sub" id="sub"></p>
+  </div>
+  <div class="win">
+    <div class="bar"><span class="dot" style="background:#ff5f57"></span><span class="dot" style="background:#febc2e"></span><span class="dot" style="background:#28c840"></span><span class="url">releases.example.com</span></div>
+    <img class="shot" src="../interface.png" alt="">
+  </div>
+  <div class="fade"></div>
+<script>
+  const fr = location.hash === "#fr";
+  document.getElementById("tag").innerHTML = fr
+    ? "Sachez <b>exactement</b> ce qui tourne en prod."
+    : "Know <b>exactly</b> what's running in production.";
+  document.getElementById("sub").textContent = fr
+    ? "Le suivi des releases d'un produit à plusieurs composants : chaque version, chaque environnement, en un coup d'œil."
+    : "Release tracking for products made of many components: every version, every environment, at a glance.";
+</script>
+</body></html>

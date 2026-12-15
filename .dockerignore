@@ -1,0 +1,8 @@
+.env
+.git
+data
+test
+node_modules
+demo-data
+scripts
+*.md

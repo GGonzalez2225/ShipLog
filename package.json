@@ -1,0 +1,15 @@
+{
+  "name": "shiplog",
+  "version": "1.0.0",
+  "description": "ShipLog: know exactly what's running in production. Tracks product versions, releases and component versions.",
+  "private": true,
+  "main": "server.js",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test/api.test.js test/settings.test.js test/prod-api.test.js test/markdown.test.js test/smtp.test.js test/notify.test.js test/notifications.test.js",
+    "demo": "node scripts/demo.js"
+  }
+}
