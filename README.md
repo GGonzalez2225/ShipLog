@@ -171,7 +171,6 @@ ShipLog has two public routes. Neither needs authentication.
 | GET | `/api/health` | Health check: `{"ok": true}` |
 | GET | `/api/prod` | Everything about the release in production, as JSON. Open CORS, `ETag` caching. See [docs/prod-api.md](docs/prod-api.md) |
 
-The web interface uses other `/api/` routes internally (releases, login, settings, patch notes, notifications). They are not a public API and can change at any time.
 
 ## Project layout
 
