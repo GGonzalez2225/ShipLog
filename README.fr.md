@@ -154,48 +154,6 @@ docker compose cp shiplog:/app/data/notifications.json ./backup-notifications.js
 
 Restauration : recopier le fichier au même chemin dans le conteneur, puis `docker compose restart`.
 
-## Migrer depuis suivi-release
-
-ShipLog s'appelait auparavant suivi-release. La nouvelle version range ses données dans un nouveau volume Docker, `shiplog-data`. Copie tes données dedans avant le premier démarrage, sinon ShipLog démarre vide.
-
-1. Arrêter l'ancienne version, depuis son dossier :
-
-   ```bash
-   docker compose down
-   ```
-
-2. Repérer l'ancien volume. Son nom se termine par `releases-data`, par exemple `suivirelease_releases-data` :
-
-   ```bash
-   docker volume ls --filter name=releases-data
-   ```
-
-3. Récupérer la nouvelle version, puis créer le conteneur et son volume sans le démarrer :
-
-   ```bash
-   git pull
-   docker compose build
-   docker compose create
-   ```
-
-4. Copier les données de l'ancien volume vers le nouveau (remplacer `ANCIEN_VOLUME`) :
-
-   ```bash
-   docker run --rm -v ANCIEN_VOLUME:/from:ro -v shiplog-data:/to alpine cp -a /from/. /to/
-   ```
-
-   Sous Windows dans Git Bash, lancer d'abord `export MSYS_NO_PATHCONV=1`, sinon les chemins `/from` et `/to` sont réécrits.
-
-5. Démarrer ShipLog et vérifier que les releases sont là :
-
-   ```bash
-   docker compose up -d
-   ```
-
-Le cookie de session change de nom : chacun doit se reconnecter une fois.
-
-Garder l'ancien volume tant que tout n'est pas vérifié. Ensuite, le supprimer avec `docker volume rm ANCIEN_VOLUME`, et supprimer l'ancienne image avec `docker image rm suivi-release:1.0.0`.
-
 ## Sécurité
 
 À lire avant d'exposer le service.
@@ -206,27 +164,14 @@ Garder l'ancien volume tant que tout n'est pas vérifié. Ensuite, le supprimer 
 
 ## API
 
-| Méthode | Route | Auth | Rôle |
-| --- | --- | --- | --- |
-| GET | `/api/releases` | non | Liste des releases |
-| PUT | `/api/releases/:release` | oui | Crée (`create: true`) ou modifie une release |
-| DELETE | `/api/releases/:release` | oui | Supprime une release |
-| GET | `/api/prod` | non, CORS | Release en prod. Voir [docs/fr/prod-api.md](docs/fr/prod-api.md) |
-| GET | `/api/prod/composants/:composant` | non, CORS | Un composant de la release en prod |
-| GET | `/api/patchnotes` | non | Index des patchnotes `[{ composant, version, maj }]` |
-| GET | `/api/patchnotes/:composant/:version` | non | Une patchnote `{ composant, version, markdown, maj }` |
-| PUT | `/api/patchnotes/:composant/:version` | oui | `{ markdown }` : crée ou remplace (200 Ko max) |
-| DELETE | `/api/patchnotes/:composant/:version` | oui | Supprime une patchnote |
-| GET | `/api/settings` | non | Paramètres du produit |
-| PUT | `/api/settings` | oui | Remplace les paramètres. Voir [docs/fr/configuration.md](docs/fr/configuration.md) |
-| GET, PUT, DELETE | `/api/logo` | PUT, DELETE | Logo importé |
-| GET, POST, PUT, DELETE | `/api/notifications…` | oui | Notifications. Voir [docs/fr/notifications.md](docs/fr/notifications.md) |
-| GET | `/api/me` | non | `{ authenticated, writable }` |
-| POST | `/api/login` | non | `{ password }` → cookie de session |
-| POST | `/api/logout` | non | Supprime le cookie de session |
-| GET | `/api/health` | non | Healthcheck |
+ShipLog a deux routes publiques. Aucune ne demande d'authentification.
 
-Les écritures (PUT, POST) exigent une session et `Content-Type: application/json`. Le statut d'une release doit être un environnement configuré ou `retirée`. Seules les routes `/api/prod…` envoient des en-têtes CORS.
+| Méthode | Route | Rôle |
+| --- | --- | --- |
+| GET | `/api/health` | Vérification de l'état : `{"ok": true}` |
+| GET | `/api/prod` | Toute la release en prod, en JSON. CORS ouvert, cache par `ETag`. Voir [docs/fr/prod-api.md](docs/fr/prod-api.md) |
+
+L'interface web utilise d'autres routes `/api/` en interne (releases, connexion, réglages, patchnotes, notifications). Ce n'est pas une API publique : elles peuvent changer à tout moment.
 
 ## Organisation du code
 

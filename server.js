@@ -355,7 +355,7 @@ async function handle(req, res) {
   }
   if (p === "/api/logout" && req.method === "POST") return send(res, 200, { ok: true }, { "Set-Cookie": sessionCookie("", 0) });
 
-  if (p === "/api/prod" || p.startsWith("/api/prod/")) return handleProd(req, res, p);
+  if (p === "/api/prod") return handleProd(req, res);
 
   if (p === "/api/settings") return handleSettings(req, res);
   if (p === "/api/logo") return handleLogo(req, res);
@@ -451,22 +451,12 @@ function sendCached(req, res, status, body) {
   res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", ...headers });
   res.end(req.method === "HEAD" ? undefined : json);
 }
-// GET /api/prod : la prod courante (200, « prod: null » s'il n'y en a pas).
-// GET /api/prod/composants/:composant : un seul composant de la prod (404 si absent ou pas de prod).
-function handleProd(req, res, p) {
+// GET /api/prod : toute la release en prod (200, « prod: null » s'il n'y en a pas).
+function handleProd(req, res) {
   if (req.method === "OPTIONS") { res.writeHead(204, { ...CORS, "Content-Length": "0" }); return res.end(); }
   const cors = { ...CORS, "X-Content-Type-Options": "nosniff" };
   if (req.method !== "GET" && req.method !== "HEAD") return send(res, 405, { error: "Méthode non autorisée : API en lecture seule." }, { ...cors, Allow: "GET, HEAD, OPTIONS" });
-  if (p === "/api/prod") return sendCached(req, res, 200, prodBody());
-  const m = p.match(/^\/api\/prod\/composants\/([^/]+)$/);
-  if (!m) return send(res, 404, { error: "Route inconnue." }, cors);
-  let composant;
-  try { composant = decodeURIComponent(m[1]); } catch { return send(res, 400, { error: "URL invalide." }, cors); }
-  const body = prodBody();
-  if (!body.prod) return send(res, 404, { error: "Aucune release en prod." }, cors);
-  const c = body.prod.liste.find(x => x.composant === composant);
-  if (!c) return send(res, 404, { error: "Composant absent de la release en prod : " + composant }, cors);
-  return sendCached(req, res, 200, { produit: body.produit, release: body.prod.release, ...c });
+  return sendCached(req, res, 200, prodBody());
 }
 
 // Patchnote d'un composant dans une version : GET libre, PUT { markdown } et DELETE protégés.

@@ -1,5 +1,5 @@
 "use strict";
-// Tests de l'API publique de la prod (issue #2) : GET /api/prod, GET /api/prod/composants/:composant,
+// Tests de l'API publique de la prod : GET /api/prod (seule route publique avec /api/health),
 // CORS (présent ici, absent des routes protégées), préflight OPTIONS, ETag et 304.
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
@@ -78,13 +78,6 @@ test("sans release en prod : 200 avec « prod: null » et le nom du produit", as
   assert.equal((await anon("GET", "/api/prod")).json.prod, null);
 });
 
-test("composant unique sans prod : 404 JSON clair", async () => {
-  const r = await anon("GET", "/api/prod/composants/api");
-  assert.equal(r.status, 404);
-  assert.equal(r.json.error, "Aucune release en prod.");
-  assert.equal(r.headers.get("access-control-allow-origin"), "*");
-});
-
 test("avec une prod : release, version, date, composants, liste ordonnée, liens de patchnotes, nom du produit des réglages", async () => {
   assert.equal((await call("PUT", "/api/settings", settings())).status, 200);
   const comp = { postgresql: "17.2", extra: "0.1", "nimbus-api": "2.1.1", "nimbus-web": "2.2" };
@@ -129,30 +122,8 @@ test("après passage d'une autre release en prod : la nouvelle est renvoyée", a
   assert.equal(all.find(r => r.release === "2026.12.1").statut, "retirée");
 });
 
-test("composant unique : version en prod, release et lien de patchnote", async () => {
-  await call("PUT", "/api/patchnotes/nimbus-web/2.3", { markdown: "# Web 2.3" });
-  const r = await anon("GET", "/api/prod/composants/nimbus-web");
-  assert.equal(r.status, 200);
-  assert.deepEqual(r.json, { produit: "Nimbus", release: "2026.12.2", composant: "nimbus-web", version: "2.3", patchnote: "/api/patchnotes/nimbus-web/2.3" });
-  assert.ok(r.headers.get("etag"));
-  const absent = await anon("GET", "/api/prod/composants/postgresql");
-  assert.equal(absent.status, 404);
-  assert.match(absent.json.error, /postgresql/);
-  assert.equal((await anon("GET", "/api/prod/composants/%E0%A4%A")).status, 400, "URL mal encodée");
-  assert.equal((await anon("GET", "/api/prod/inconnu")).status, 404);
-});
-
-test("composant au nom spécial (espaces, accents, /) : encodé dans l'URL", async () => {
-  const comp = { "passerelle été": "1.0", "a/b": "2" };
-  assert.equal((await call("PUT", "/api/releases/2026.12.3", rel("2026.12.3", "prod", comp))).status, 201);
-  const r = await anon("GET", "/api/prod/composants/" + encodeURIComponent("passerelle été"));
-  assert.equal(r.status, 200);
-  assert.equal(r.json.version, "1.0");
-  assert.equal((await anon("GET", "/api/prod/composants/" + encodeURIComponent("a/b"))).json.version, "2");
-});
-
 test("CORS : ouvert sur l'API de la prod, sans credentials", async () => {
-  for (const url of ["/api/prod", "/api/prod/composants/a%2Fb"]) {
+  for (const url of ["/api/prod"]) {
     const r = await anon("GET", url, { Origin: "https://dashboard.exemple.fr" });
     assert.equal(r.headers.get("access-control-allow-origin"), "*", url);
     assert.equal(r.headers.get("access-control-allow-credentials"), null, url);
@@ -185,7 +156,6 @@ test("préflight OPTIONS : 204 avec les en-têtes CORS", async () => {
   assert.equal(r.headers.get("access-control-allow-origin"), "*");
   assert.match(r.headers.get("access-control-allow-methods"), /GET/);
   assert.match(r.headers.get("access-control-allow-headers"), /If-None-Match/i);
-  assert.equal((await anon("OPTIONS", "/api/prod/composants/x")).status, 204);
 });
 
 test("lecture seule : écriture refusée (405), même connecté", async () => {
@@ -213,10 +183,18 @@ test("cache : ETag stable, 304 avec If-None-Match, nouvel ETag quand la prod cha
   assert.equal((await anon("GET", "/api/prod", { "If-None-Match": '"perime"' })).status, 200);
 
   // Une patchnote ajoutée change le corps (lien), donc l'ETag.
-  await call("PUT", "/api/patchnotes/a%2Fb/2", { markdown: "# a/b 2" });
+  await call("PUT", "/api/patchnotes/nimbus-api/2.2.0", { markdown: "# API 2.2.0" });
   const b = await anon("GET", "/api/prod", { "If-None-Match": etag });
   assert.equal(b.status, 200);
   assert.notEqual(b.headers.get("etag"), etag);
+});
+
+test("seule /api/prod existe : plus de route par composant", async () => {
+  for (const url of ["/api/prod/composants/nimbus-api", "/api/prod/inconnu"]) {
+    const r = await anon("GET", url);
+    assert.equal(r.status, 404, url);
+    assert.equal(r.headers.get("access-control-allow-origin"), null, url);
+  }
 });
 
 test("HEAD : en-têtes sans corps", async () => {

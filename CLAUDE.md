@@ -31,7 +31,7 @@ Deux notions distinctes :
 
 Réglage `composants` de `settings.json` (pas de constante dans le code). Seed (`seed/settings.json`) : `nimbus-api`, `nimbus-web`, `nimbus-worker`, `nimbus-mobile`, `postgresql`. On peut ajouter un composant librement dans le formulaire.
 
-## Paramétrage du produit (issue #1)
+## Paramétrage du produit
 
 Doc complète : `docs/configuration.md` (`docs/fr/configuration.md`). Résumé :
 
@@ -67,7 +67,7 @@ Décisions prises (ne pas changer sans demander) :
 - Clé YAML de la version : `version_<produit en minuscules sans accents>` (Nimbus → `version_nimbus`).
 - Réutiliser côté serveur : variable `settings`, `envIds()`, `envLabel(id)`, `settings.produit`, constante `RETIREE`. Côté client : `S`, `envLabel`, `applySettings`.
 
-## Notifications de mise en prod (issue #3)
+## Notifications de mise en prod
 
 Doc complète : `docs/notifications.md` (`docs/fr/notifications.md`). Résumé :
 
@@ -97,13 +97,13 @@ Décisions prises (ne pas changer sans demander) :
 - `scripts/demo.js` (`npm run demo`) : génère des données fictives (produit fictif **Nimbus**, environnement personnalisé `recette`) dans `demo-data/` (ignoré par Git et Docker) et lance l'app sur le port 3001, mot de passe `demo`. Refuse d'écrire dans le dossier des vraies données. Contient aussi deux listes de notification fictives (adresses `example.com`). Mettre à jour ces données quand le format d'une release, d'une patchnote, des réglages ou des notifications change.
 - `test/api.test.js` : tests d'API avec `node:test` (lance le serveur sur un port aléatoire et un dossier temporaire) ; `test/settings.test.js` : réglages (amorçage, migration, validations, environnements, logo, CSP) ; `test/prod-api.test.js` : API publique de la prod (réponse, CORS, OPTIONS, ETag/304) ; `test/markdown.test.js` : rendu Markdown ; `test/smtp.test.js` : client SMTP contre un faux serveur (`test/helpers/fake-smtp.js`, certificat autosigné de test dans `test/fixtures/`) ; `test/notify.test.js` : validation, contenu, charges utiles webhook/Teams/Slack contre un faux serveur HTTP ; `test/notifications.test.js` : API de bout en bout. Lancer `npm test` après toute modification.
 
-### API publique de la prod (issue #2)
+### API publique de la prod
 
 Doc complète : `docs/prod-api.md` (`docs/fr/prod-api.md`). Décisions prises (ne pas changer sans demander) :
 
 - `GET /api/prod` : `{ produit, prod }`, `prod` = `{ release, version, date, notes, maj, composants, liste }` ou **`null` avec un `200`** s'il n'y a pas de prod (état normal, plus simple pour les dashboards qu'un 404). `liste` = `[{ composant, version, patchnote }]`, ordonnée selon `settings.composants` puis l'ordre du manifeste ; `patchnote` = chemin relatif `/api/patchnotes/…` ou `null` (pas de contenu, pas d'URL absolue : `Host` non fiable).
-- `GET /api/prod/composants/:composant` : `{ produit, release, composant, version, patchnote }` (`version` = celle du composant) ; `404` si pas de prod ou composant absent.
-- Lecture publique, lecture seule (`405` sinon). **CORS `Access-Control-Allow-Origin: *` uniquement sur `/api/prod…`**, jamais `Allow-Credentials`, jamais sur login, écritures, réglages ou autres lectures. Préflight `OPTIONS` → `204`.
+- **API publique = `GET /api/health` et `GET /api/prod`, rien d'autre** (décision du 2026-12-15 : la route par composant a été supprimée). Les autres routes `/api/` servent l'interface et ne sont pas documentées comme API. Ne pas ajouter de route publique sans demander.
+- Lecture publique, lecture seule (`405` sinon). **CORS `Access-Control-Allow-Origin: *` uniquement sur `/api/prod`**, jamais `Allow-Credentials`, jamais sur login, écritures, réglages ou autres lectures. Préflight `OPTIONS` → `204`.
 - Cache : `Cache-Control: no-cache` + `ETag` (SHA-256 du corps), `304` sur `If-None-Match`. Pas de `Last-Modified` (le corps dépend aussi des réglages et des patchnotes).
 - Code : section « API publique de la prod » de `server.js` (`handleProd`, `currentProd`, `prodBody`, `sendCached`, `CORS`). Ajouter des champs est sans risque ; en retirer ou renommer casse les dashboards consommateurs.
 - Interface : lien « API JSON de la prod » et bouton « Copier l'URL » (`#apiCopy`) sous les composants du bandeau prod.
@@ -150,10 +150,10 @@ Doc complète : `docs/prod-api.md` (`docs/fr/prod-api.md`). Décisions prises (n
 ## Historique
 
 - Prototype d'abord réalisé comme page hébergée dans Claude (artifact), puis transformé en ce projet autonome déployable via Docker Compose (décembre 2026).
-- Décembre 2026 (issue #1) : application rendue agnostique du produit (page Paramètres, `settings.json`, environnements configurables).
-- Décembre 2026 (issue #2) : API JSON publique de la version en prod (`/api/prod`, CORS ouvert, ETag).
-- Décembre 2026 (issue #3) : notifications de mise en prod (e-mail, webhook, Teams, Slack).
-- Décembre 2026 (issue #6) : renommage en ShipLog, documentation simplifiée et bilingue (anglais / français).
+- Décembre 2026 : application rendue agnostique du produit (page Paramètres, `settings.json`, environnements configurables).
+- Décembre 2026 : API JSON publique de la version en prod (`/api/prod`, CORS ouvert, ETag).
+- Décembre 2026 : notifications de mise en prod (e-mail, webhook, Teams, Slack).
+- Décembre 2026 : renommage en ShipLog, documentation simplifiée et bilingue (anglais / français).
 
 ## Pistes d'évolution (non faites)
 
