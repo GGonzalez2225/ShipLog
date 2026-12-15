@@ -17,10 +17,10 @@ In the examples, `https://shiplog.example.com` is the ShipLog address. Locally: 
 
 | Method | Route | Purpose |
 | --- | --- | --- |
+| GET | `/api/health` | Health check: `{"ok": true}`. No CORS. |
 | GET, HEAD | `/api/prod` | The release in production and its components. Always `200`. |
-| GET, HEAD | `/api/prod/composants/:composant` | One component of the production release. `404` if there is no production release or the component is missing. |
-| OPTIONS | `/api/prod`, `/api/prod/…` | CORS preflight: `204`. |
-| others | `/api/prod`, `/api/prod/…` | `405` (`Allow: GET, HEAD, OPTIONS`). |
+| OPTIONS | `/api/prod` | CORS preflight: `204`. |
+| others | `/api/prod` | `405` (`Allow: GET, HEAD, OPTIONS`). |
 
 ## `GET /api/prod`
 
@@ -84,37 +84,10 @@ There is no `statut` field: it is always production. If hand-imported data conta
 
 The response is `200`, not `404`. "No production release" is a normal state, and many dashboard tools show an error on a `404`. Test for `prod === null`.
 
-## `GET /api/prod/composants/:composant`
-
-For a dashboard that shows a single value. Encode the component name in the URL (`encodeURIComponent`).
-
-```bash
-curl -s https://shiplog.example.com/api/prod/composants/postgresql
-```
-
-```json
-{
-  "produit": "Nimbus",
-  "release": "2026.12.1",
-  "composant": "postgresql",
-  "version": "17.2",
-  "patchnote": null
-}
-```
-
-Here, `version` is the component version, not the product version.
-
-| Status | Case |
-| --- | --- |
-| `404` | No release in production (`"Aucune release en prod."`) |
-| `404` | Component not in the production release |
-| `400` | Badly encoded component name |
-
-Errors are JSON: `{ "error": "…" }`, in French. For a tolerant dashboard, prefer `/api/prod` and read `prod.composants[...]`.
 
 ## CORS
 
-The `/api/prod…` routes, and only those, return:
+The `/api/prod` route, and only that one, returns:
 
 ```http
 Access-Control-Allow-Origin: *
@@ -151,7 +124,6 @@ curl -s https://shiplog.example.com/api/prod | jq -r '.prod.version // "none"'
 
 # One component's version
 curl -s https://shiplog.example.com/api/prod | jq -r '.prod.composants["postgresql"]'
-curl -s https://shiplog.example.com/api/prod/composants/postgresql | jq -r .version
 
 # Component / version table
 curl -s https://shiplog.example.com/api/prod | jq -r '.prod.liste[] | "\(.composant)\t\(.version)"'
@@ -212,9 +184,6 @@ else {
   $r.prod.composants.'nimbus-api'
 }
 
-# One component; 404 => exception
-try { (Invoke-RestMethod "$shiplog/api/prod/composants/postgresql").version }
-catch { "Not in production: $($_.Exception.Message)" }
 ```
 
 Conditional request (PowerShell 7):
