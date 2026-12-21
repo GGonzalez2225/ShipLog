@@ -147,7 +147,7 @@ label{display:block;font-size:14px;font-weight:500;margin:14px 0 6px}
       <label for="fnotes">Notes</label>
       <textarea class="in" id="fnotes" rows="3" placeholder="Ce qui change pour les utilisateurs"></textarea>
       <p class="err" id="ferr" role="alert"></p>
-      <div class="fbtns"><button class="btn" type="submit" id="save">Enregistrer</button><button type="button" id="reset">Vider</button><button type="button" id="openset">Paramètres</button><button type="button" id="openntf">Notifications</button><button type="button" id="logout">Se déconnecter</button></div>
+      <div class="fbtns"><button class="btn" type="submit" id="save">Enregistrer</button><button type="button" id="reload" hidden>Recharger la version actuelle</button><button type="button" id="reset">Vider</button><button type="button" id="openset">Paramètres</button><button type="button" id="openntf">Notifications</button><button type="button" id="openjrn">Journal</button><button type="button" id="logout">Se déconnecter</button></div>
     </form>
   </aside>
 </main>
@@ -250,8 +250,8 @@ button.comp.hasnote{justify-content:flex-start;align-items:center}button.comp.ha
 </dialog>
 <style>
 /* fenêtres Notifications (listes de destinataires) et Notifier (envoi confirmé), visibles une fois connecté */
-#ntf,#snd{border:0;border-radius:18px;padding:0;width:min(880px,calc(100vw - 32px));max-height:90vh;overflow:auto;background:var(--bg);color:var(--ink);box-shadow:0 20px 60px rgba(0,0,0,.35)}
-#ntf::backdrop,#snd::backdrop{background:rgba(13,20,32,.55)}
+#ntf,#snd,#jrn{border:0;border-radius:18px;padding:0;width:min(880px,calc(100vw - 32px));max-height:90vh;overflow:auto;background:var(--bg);color:var(--ink);box-shadow:0 20px 60px rgba(0,0,0,.35)}
+#ntf::backdrop,#snd::backdrop,#jrn::backdrop{background:rgba(13,20,32,.55)}
 #ntf form{border:1px solid var(--line);border-radius:14px;background:var(--soft);margin-top:12px}
 .ncard{border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:8px;display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}
 .ncard b{font-size:17px}.ncard .hint{margin:0;flex:1 1 200px}
@@ -262,6 +262,7 @@ button.comp.hasnote{justify-content:flex-start;align-items:center}button.comp.ha
 @media(max-width:700px){.drow{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.drow .dv{grid-column:1/-1}}
 .tbl{width:100%;border-collapse:collapse;font-size:14px;margin:8px 0}
 .tbl th,.tbl td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top;overflow-wrap:anywhere}
+.tbl .jd{white-space:pre-line}
 .tbl .ok{color:#0a7a4f;font-weight:500}.tbl .ko{color:#c0262d;font-weight:500}
 .chk{display:flex;gap:10px;align-items:center;font-weight:400;margin:6px 0;font-size:15px}
 .chk input{width:20px;height:20px;flex:none}
@@ -309,6 +310,14 @@ button.comp.hasnote{justify-content:flex-start;align-items:center}button.comp.ha
     <div id="sndres" hidden></div>
     <p class="err" id="snderr" role="alert"></p>
     <div class="fbtns"><button class="btn" type="button" id="sndgo" disabled>Envoyer</button><button type="button" id="sndnone">Ne notifier personne</button></div>
+  </div>
+</dialog>
+<dialog id="jrn" aria-labelledby="jrntitle">
+  <div class="pnin">
+    <div class="pnhead"><h2 id="jrntitle" style="font-size:26px"></h2><button type="button" id="jrnclose" aria-label="Fermer">×</button></div>
+    <p class="hint">Chaque création, modification, retrait de prod ou suppression d'une release. Le journal ne dit pas qui a fait le changement : le mot de passe est partagé.</p>
+    <div id="jrnbody"></div>
+    <p class="err" id="jrnerr" role="alert"></p>
   </div>
 </dialog>
 <script src="markdown.js"></script>

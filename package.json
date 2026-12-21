@@ -10,7 +10,7 @@
   },
   "scripts": {
     "start": "node server.js",
-    "test": "node --test test/api.test.js test/settings.test.js test/prod-api.test.js test/markdown.test.js test/smtp.test.js test/notify.test.js test/notifications.test.js",
+    "test": "node --test test/api.test.js test/settings.test.js test/prod-api.test.js test/markdown.test.js test/smtp.test.js test/notify.test.js test/notifications.test.js test/journal.test.js",
     "demo": "node scripts/demo.js"
   }
 }

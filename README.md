@@ -23,6 +23,8 @@ Everything is configurable: product name, components, environments, color, logo 
 - **Suggested release numbers** from a configurable template (`2026.12.2`, `2026.12.3-dev`). No format is enforced.
 - **Public JSON API** of the production release, for dashboards (Grafana, ThingsBoard…).
 - **Notifications** when a release goes to production: email, webhook, Teams, Slack. Always confirmed before sending.
+- **Edit log**: every change to a release is recorded, with its content before and after.
+- **Edit conflicts detected**: two people cannot overwrite each other's changes without knowing.
 - **Zero npm dependencies**, strict CSP, signed sessions, brute-force protection.
 
 ## Key concepts
@@ -129,6 +131,14 @@ Each email address gets its own email, so no customer sees the others.
 
 Details, Teams and Slack setup, payloads, troubleshooting: [docs/notifications.md](docs/notifications.md).
 
+## Edit log
+
+Once signed in, click **Journal** in the form to see every change made to releases. The **Journal** button on a release shows its changes only.
+
+ShipLog records creations, edits, deletions, and production releases retired by a new one. A deleted release keeps its full content in the log. The window shows the latest 200 entries; the file keeps them all.
+
+If someone changes a release while you are editing it, ShipLog refuses to save and shows what changed. Your input is kept. You can then replace the current version or reload it.
+
 ## Production API
 
 `GET /api/prod` returns the release in production as JSON. It is public, read-only, with open CORS and ETag caching.
@@ -149,6 +159,7 @@ Data is stored as JSON files in `DATA_DIR`, in the Docker volume `shiplog-data`:
 | `patchnotes.json` | Patch notes |
 | `settings.json` | Product settings |
 | `notifications.json` | Recipient lists and send history. Contains customer addresses and secret URLs: protect it. |
+| `journal.jsonl` | Edit log, one JSON object per line. Keeps the content of deleted releases. |
 | `logo` | Uploaded logo, if any |
 
 Files are written atomically. This is enough for a few hundred releases and a small team.
@@ -156,20 +167,24 @@ Files are written atomically. This is enough for a few hundred releases and a sm
 Backup:
 
 ```bash
-docker compose cp shiplog:/app/data/releases.json ./backup-releases.json
-docker compose cp shiplog:/app/data/patchnotes.json ./backup-patchnotes.json
-docker compose cp shiplog:/app/data/settings.json ./backup-settings.json
-docker compose cp shiplog:/app/data/notifications.json ./backup-notifications.json
+docker compose cp shiplog:/app/data ./backup
 ```
 
-Restore: copy the file back to the same path in the container, then run `docker compose restart`.
+The `./backup` folder must not exist yet. It contains customer addresses and secret URLs: protect it.
+
+Restore:
+
+```bash
+docker compose cp ./backup/. shiplog:/app/data
+docker compose restart
+```
 
 ## Security
 
 Read this before exposing the service.
 
 - **Use HTTPS outside a local network.** Without it, the password travels in clear text. Put the service behind a reverse proxy (Traefik, Nginx, Caddy, a cloud load balancer) and set `COOKIE_SECURE=true`.
-- **One shared password.** ShipLog does not record who changed what. Change the password when someone leaves the team: after a restart, all open sessions are invalidated.
+- **One shared password.** The edit log records what changed and when, not who did it. Change the password when someone leaves the team: after a restart, all open sessions are invalidated.
 - **Brute-force protection.** 5 failed logins from one IP block that IP for 15 minutes. Behind a proxy, every request seems to come from the proxy: set `TRUST_PROXY=true`. Do not set it if the service port can also be reached without the proxy, or anyone could fake their IP with `X-Forwarded-For`.
 
 ## API
@@ -186,7 +201,7 @@ ShipLog has two public routes. Neither needs authentication.
 
 ```
 server.js          Node.js HTTP server (API and static files)
-lib/               Notifications: SMTP client, webhooks, /api/notifications routes
+lib/               Edit log, and notifications (SMTP client, webhooks, routes)
 public/            Interface in plain HTML, CSS and JavaScript
 seed/              Initial settings and releases, copied on first start
 docs/              Detailed documentation (English, French in docs/fr/)
