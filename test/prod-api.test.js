@@ -8,7 +8,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
-const { freePort, waitForServer } = require("./helpers/server");
+const { freePort, waitForServer, withBase } = require("./helpers/server");
 const SERVER = path.join(__dirname, "..", "server.js");
 const tmpDir = () => fs.mkdtempSync(path.join(os.tmpdir(), "shiplog-prod-"));
 
@@ -18,6 +18,7 @@ let PORT, BASE;
 let proc, cookie = "";
 
 async function call(method, url, body, headers = {}) {
+  [url, body] = await withBase(BASE, method, url, body);
   const res = await fetch(BASE + url, {
     method,
     headers: { ...(body !== undefined ? { "Content-Type": "application/json" } : {}), ...(cookie ? { Cookie: cookie } : {}), ...headers },

@@ -8,7 +8,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { EN, trIn, trnIn, pickLang, fmtDate } = require("../public/i18n.js");
 const { buildContent, teamsPayload, slackPayload } = require("../lib/notify.js");
-const { freePort, waitForServer } = require("./helpers/server");
+const { freePort, waitForServer, withBase } = require("./helpers/server");
 
 const read = f => fs.readFileSync(path.join(__dirname, "..", f), "utf8");
 const STR = '"((?:[^"\\\\]|\\\\.)*)"';
@@ -83,6 +83,7 @@ test("API : erreurs dans la langue de la requête, réglage « langue »", async
   try {
     await waitForServer(base, proc);
     const call = async (method, url, body, headers = {}) => {
+      [url, body] = await withBase(base, method, url, body);
       const res = await fetch(base + url, { method, headers: { ...(body ? { "Content-Type": "application/json" } : {}), ...headers }, body: body && JSON.stringify(body) });
       return { status: res.status, headers: res.headers, json: await res.json() };
     };

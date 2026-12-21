@@ -102,9 +102,9 @@ test("listes : création, validation stricte, modification, suppression ; jamais
   assert.equal(c.status, 201);
   assert.match(c.json.id, /^[0-9a-f-]{36}$/);
   assert.equal((await call("POST", "/api/notifications/listes", { nom: "brouillon", destinataires: [] })).status, 400, "nom en double");
-  const u = await call("PUT", "/api/notifications/listes/" + c.json.id, { nom: "Brouillon 2", destinataires: [] });
+  const u = await call("PUT", "/api/notifications/listes/" + c.json.id, { nom: "Brouillon 2", destinataires: [], base: c.json.maj });
   assert.equal(u.status, 200); assert.equal(u.json.nom, "Brouillon 2");
-  assert.equal((await call("DELETE", "/api/notifications/listes/" + c.json.id)).status, 200);
+  assert.equal((await call("DELETE", "/api/notifications/listes/" + c.json.id + "?base=" + u.json.maj)).status, 200);
   assert.equal((await call("DELETE", "/api/notifications/listes/" + c.json.id)).status, 404);
 
   const g = await call("GET", "/api/notifications");

@@ -23,7 +23,7 @@ Everything is configurable: product name, components, environments, color, logo 
 - **Suggested release numbers** from a configurable template (`2026.12.2`, `2026.12.3-dev`). No format is enforced.
 - **Public JSON API** of the production release, for dashboards (Grafana, ThingsBoard…).
 - **Notifications** when a release goes to production: email, webhook, Teams, Slack. Always confirmed before sending.
-- **Edit log**: every change to a release is recorded, with its author and its content before and after.
+- **Edit log**: every change is recorded, with its author.
 - **Personal accounts** with two roles: editor and administrator.
 - **Edit conflicts detected**: two people cannot overwrite each other's changes without knowing.
 - **English and French** interface.
@@ -168,11 +168,15 @@ Details, Teams and Slack setup, payloads, troubleshooting: [docs/notifications.m
 
 ## Edit log
 
-Once signed in, click **Edit log** in the form to see every change made to releases. The **Edit log** button on a release shows its changes only.
+Once signed in, click **Edit log** in the form to see every change made in ShipLog. The **Edit log** button on a release shows its changes only.
 
-ShipLog records creations, edits, deletions, and production releases retired by a new one, with the person who made the change. Entries older than the accounts have no author. A deleted release keeps its full content in the log. The window shows the latest 200 entries; the file keeps them all.
+ShipLog records creations, edits, deletions, and production releases retired by a new one, with the person who made the change. Entries older than the accounts have no author. A deleted release keeps its full content in the log.
 
-If someone changes a release while you are editing it, ShipLog refuses to save and shows what changed and who changed it. Your input is kept. You can then replace the current version or reload it.
+It also records changes to patch notes, settings, recipient lists and accounts. These entries are summaries: they never contain addresses, webhook URLs or passwords, and patch note text is not copied. Only administrators see changes to accounts.
+
+The window shows the latest 200 entries; the file keeps them all.
+
+If someone changes a release, a patch note, the settings, a recipient list or an account while you are editing it, ShipLog refuses to save and says who changed it. Your input is kept. You can then replace the current version or start again from it.
 
 ## Production API
 

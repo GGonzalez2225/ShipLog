@@ -327,7 +327,8 @@ button.comp.hasnote{justify-content:flex-start;align-items:center}button.comp.ha
 <dialog id="jrn" aria-labelledby="jrntitle">
   <div class="pnin">
     <div class="pnhead"><h2 id="jrntitle" style="font-size:26px"></h2><button type="button" id="jrnclose" aria-label="Fermer">×</button></div>
-    <p class="hint">Chaque création, modification, retrait de prod ou suppression d'une release, avec la personne qui l'a fait.</p>
+    <p class="hint">Chaque changement, avec la personne qui l'a fait. Les adresses e-mail, les URL de webhook et les mots de passe n'y figurent jamais.</p>
+    <div class="tools" id="jrntools"><select id="jrnobj" aria-label="Filtrer le journal"></select></div>
     <div id="jrnbody"></div>
     <p class="err" id="jrnerr" role="alert"></p>
   </div>

@@ -140,15 +140,15 @@ To start with your own product, either:
 | Method | Route | Auth | Purpose |
 | --- | --- | --- | --- |
 | GET | `/api/settings` | no | Current settings |
-| PUT | `/api/settings` | administrator, JSON | Replace all settings. `400` if invalid, `409` if an environment in use disappears, `413` above 20 KB. |
+| PUT | `/api/settings` | administrator, JSON | Replace all settings. `base` is the `maj` of the settings you read; `409` if they changed since. `400` if invalid, `409` if an environment in use disappears, `413` above 20 KB. |
 | GET | `/api/logo` | no | Uploaded image (`404` if none) |
-| PUT | `/api/logo` | administrator, JSON | `{ "data": "<base64>" }`: PNG, JPEG or WebP, 200 KB at most. Returns the settings. |
-| DELETE | `/api/logo` | administrator | Delete the image. Returns the settings. |
+| PUT | `/api/logo` | administrator, JSON | `{ "data": "<base64>", "base": "<maj>" }`: PNG, JPEG or WebP, 200 KB at most. Returns the settings. |
+| DELETE | `/api/logo?base=<maj>` | administrator | Delete the image. Returns the settings. |
 
 The image is served with its exact type, `X-Content-Type-Options: nosniff` and a CSP `default-src 'none'; sandbox`.
 
 ```bash
-curl -s http://localhost:8080/api/settings
+curl -s http://localhost:8080/api/settings     # add "base" to settings.json, with the value of "maj"
 curl -s -c cj -H "Content-Type: application/json" -d '{"identifiant":"admin","password":"…"}' http://localhost:8080/api/login
 curl -s -b cj -X PUT -H "Content-Type: application/json" -d @settings.json http://localhost:8080/api/settings
 ```

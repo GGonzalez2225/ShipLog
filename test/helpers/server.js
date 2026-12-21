@@ -35,4 +35,12 @@ async function waitForServer(base, proc, timeoutMs = 10000) {
   }
 }
 
-module.exports = { freePort, waitForServer };
+// Comme l'interface : ajoute la « base » (maj lu juste avant) à une modification des réglages ou du logo.
+async function withBase(base, method, url, body) {
+  if (!/^\/api\/(settings|logo)$/.test(url) || (method !== "PUT" && method !== "DELETE")) return [url, body];
+  const { maj } = await (await fetch(base + "/api/settings")).json();
+  if (method === "DELETE") return [url + "?base=" + encodeURIComponent(maj || ""), body];
+  return [url, body && typeof body === "object" && !("base" in body) ? { ...body, base: maj } : body];
+}
+
+module.exports = { withBase, freePort, waitForServer };

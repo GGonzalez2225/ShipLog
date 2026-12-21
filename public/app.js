@@ -299,17 +299,49 @@ function journalDetail(e) {
   return changes(e.avant, e.apres).map(changeText).join("\n") || tr("Aucun changement de contenu");
 }
 const authorCell = a => a ? `<span title="${esc(a.identifiant)}">${esc(a.nom)}</span>` : "—"; // absent des entrées d'avant les comptes
-let jrnRel = null;
-async function openJournal(release) {
-  jrnRel = release;
+// Objets du journal autres que les releases. La valeur d'un champ est mise en texte ; null si elle est vide.
+const objetLabel = o => ({ release: tr("Releases"), patchnote: tr("Patchnotes"), reglages: tr("Paramètres"), liste: tr("Listes de destinataires"), compte: tr("Comptes") })[o];
+const cibleLabel = e => !e.objet ? e.release : e.objet === "patchnote" ? tr("Patchnote {0}", e.nom) : e.objet === "reglages" ? tr("Paramètres") : e.objet === "liste" ? tr("Liste « {0} »", e.nom) : tr("Compte {0}", e.nom);
+const canaux = n => TYPES.filter(t => n[t]).map(t => t === "email" ? trn(n[t], "{0} e-mail", "{0} e-mails") : n[t] + " " + typeLabel(t)).join(", ") || tr("aucun destinataire");
+const etat = actif => actif ? tr("actif") : tr("désactivé");
+// Champs d'un objet : [libellé, texte].
+function objetFields(objet, o) {
+  if (!o) return [];
+  if (objet === "patchnote") return [[tr("taille"), trn(o.caracteres, "{0} caractère", "{0} caractères")]];
+  if (objet === "liste") return [[tr("nom"), o.nom], [tr("destinataires"), canaux(o.canaux)]];
+  if (objet === "compte") return [[tr("nom"), o.nom], [tr("rôle"), roleLabel(o.role)], [tr("état"), etat(o.actif)]];
+  const f = { produit: [tr("nom du produit"), x => x], composants: [tr("composants par défaut"), x => x.join(", ")], couleur: [tr("couleur"), x => x], logo: [tr("logo"), x => x],
+    langue: [tr("langue des messages"), x => x], numerotation: [tr("numérotation"), x => x.release + (x.version ? " · " + x.version : "")],
+    environnements: [tr("environnements"), x => x.map(e => e.id + " (" + e.libelle + (e.suffixe ? ", " + e.suffixe : "") + ")").join(", ")] };
+  return Object.keys(f).filter(k => o[k] !== undefined).map(k => [f[k][0], f[k][1](o[k]) || tr("vide")]);
+}
+function objetDetail(objet, avant, apres) {
+  const de = new Map(objetFields(objet, avant)), a = objetFields(objet, apres || avant);
+  const out = !avant || !apres ? a.map(([k, v]) => tr("{0} : {1}", k, v)) : a.filter(([k, v]) => de.get(k) !== v).map(([k, v]) => tr("{0} : {1}", k, de.get(k) + " → " + v));
+  if (avant && apres) {
+    if (apres.ajoutes) out.push(trn(apres.ajoutes, "{0} destinataire ajouté", "{0} destinataires ajoutés"));
+    if (apres.retires) out.push(trn(apres.retires, "{0} destinataire retiré", "{0} destinataires retirés"));
+    if (apres.libelles) out.push(trn(apres.libelles, "{0} libellé modifié", "{0} libellés modifiés"));
+    if (apres.motDePasse) out.push(tr("mot de passe changé"));
+    if (!out.length) out.push(objet === "patchnote" ? tr("texte modifié, même taille") : tr("Aucun changement de contenu"));
+  }
+  return out;
+}
+// Conflit sur un objet autre qu'une release : le message du serveur, l'état actuel, et la suite possible. La saisie est gardée.
+const conflictHelp = (x, actuel) => x.message + (actuel ? " " + tr("Version actuelle : {0}.", actuel) : "") + " " + tr("Ta saisie est conservée. Clique à nouveau sur Enregistrer pour remplacer cette version.");
+let jrnReq = null;
+async function openJournal(release, objet = "") {
+  const demande = jrnReq = {}; // réponse d'un filtre ou d'un journal ouvert avant celui-ci : ignorée
+  $("jrntools").hidden = !!release;
+  $("jrnobj").innerHTML = `<option value="">${esc(tr("Tous les changements"))}</option>` + ["release", "patchnote", "reglages", "liste", ...(isAdmin() ? ["compte"] : [])].map(o => `<option value="${o}"${o === objet ? " selected" : ""}>${esc(objetLabel(o))}</option>`).join("");
   $("jrntitle").textContent = release ? tr("Journal de {0}", release) : tr("Journal des modifications");
   $("jrnbody").innerHTML = `<p class="hint">${esc(tr("Chargement…"))}</p>`; $("jrnerr").textContent = "";
   if (!$("jrn").open) $("jrn").showModal();
   try {
-    const j = await api("GET", "/api/journal" + (release ? "?release=" + encodeURIComponent(release) : ""));
-    if (jrnRel !== release) return; // un autre journal a été ouvert entre-temps
-    $("jrnbody").innerHTML = j.entrees.length ? `<table class="tbl"><thead><tr><th>${esc(tr("Date"))}</th><th>${esc(tr("Auteur"))}</th><th>${esc(tr("Action"))}</th>${release ? "" : `<th>${esc(tr("Release"))}</th>`}<th>${esc(tr("Détail"))}</th></tr></thead><tbody>${j.entrees.map(e =>
-      `<tr><td>${esc(fmtStamp(e.date))}</td><td>${authorCell(e.auteur)}</td><td>${esc(actionLabel(e.action))}${e.cause ? "<br>" + esc(tr("remplacée par {0}", e.cause)) : ""}</td>${release ? "" : '<td class="mono">' + esc(e.release) + "</td>"}<td class="jd">${esc(journalDetail(e))}</td></tr>`).join("")}</tbody></table>${j.total > j.entrees.length ? `<p class="hint">${esc(tr("{0} entrées les plus récentes sur {1}.", j.entrees.length, j.total))}</p>` : ""}`
+    const j = await api("GET", "/api/journal" + (release ? "?release=" + encodeURIComponent(release) : objet ? "?objet=" + objet : ""));
+    if (jrnReq !== demande) return;
+    $("jrnbody").innerHTML = j.entrees.length ? `<table class="tbl"><thead><tr><th>${esc(tr("Date"))}</th><th>${esc(tr("Auteur"))}</th><th>${esc(tr("Action"))}</th>${release ? "" : `<th>${esc(tr("Objet"))}</th>`}<th>${esc(tr("Détail"))}</th></tr></thead><tbody>${j.entrees.map(e =>
+      `<tr><td>${esc(fmtStamp(e.date))}</td><td>${authorCell(e.auteur)}</td><td>${esc(actionLabel(e.action))}${e.cause ? "<br>" + esc(tr("remplacée par {0}", e.cause)) : ""}</td>${release ? "" : `<td${e.objet ? "" : ' class="mono"'}>` + esc(cibleLabel(e)) + "</td>"}<td class="jd">${esc(e.objet ? objetDetail(e.objet, e.avant, e.apres).join("\n") : journalDetail(e))}</td></tr>`).join("")}</tbody></table>${j.total > j.entrees.length ? `<p class="hint">${esc(tr("{0} entrées les plus récentes sur {1}.", j.entrees.length, j.total))}</p>` : ""}`
       : `<p class="hint">${esc(tr("Aucune modification enregistrée."))}</p>`;
   } catch (x) {
     $("jrnbody").innerHTML = "";
@@ -317,6 +349,7 @@ async function openJournal(release) {
   }
 }
 $("openjrn").onclick = () => openJournal(null);
+$("jrnobj").addEventListener("change", () => openJournal(null, $("jrnobj").value));
 $("jrnclose").onclick = () => $("jrn").close();
 $("jrn").addEventListener("click", e => { if (e.target === $("jrn")) $("jrn").close(); });
 
@@ -337,11 +370,17 @@ async function openNote(c, v) {
     const n = await api("GET", pnUrl(c, v));
     if (!noteCur || noteCur.c !== c || noteCur.v !== v) return; // une autre patchnote a été ouverte entre-temps
     $("pnbody").innerHTML = md(n.markdown); // md() échappe tout le texte saisi
+    noteCur.maj = n.maj;
     $("pnmeta").textContent = tr("Mise à jour le {0}", fmtDate(String(n.maj).slice(0, 10)));
   } catch (x) { $("pnbody").innerHTML = '<p class="err">' + esc(x.message) + "</p>"; }
 }
 async function noteChanged(msg) { const { c, v } = noteCur; await load(); await openNote(c, v); toast(msg); }
-function noteFail(x) { if (x.status === 401) { setAuth(null); $("pnacts").hidden = true; } $("pnerr").textContent = x.message; }
+async function noteFail(x) {
+  if (x.data && x.data.conflit) { // la version actuelle est affichée avant tout nouvel essai
+    const { c, v } = noteCur; await load(); await openNote(c, v);
+    $("pnerr").textContent = x.message + " " + tr("La version actuelle est affichée. Recommence si tu veux quand même la changer."); return;
+  }
+  if (x.status === 401) { setAuth(null); $("pnacts").hidden = true; } $("pnerr").textContent = x.message; }
 $("pnup").onclick = () => $("pnfile").click();
 $("pnfile").onchange = async () => {
   const f = $("pnfile").files[0]; $("pnfile").value = "";
@@ -349,15 +388,15 @@ $("pnfile").onchange = async () => {
   if (!/\.(md|markdown|txt)$/i.test(f.name)) { $("pnerr").textContent = tr("Fichier Markdown attendu (.md)."); return; }
   if (f.size > 200 * 1024) { $("pnerr").textContent = tr("Fichier trop volumineux (200 Ko max)."); return; }
   $("pnup").disabled = true;
-  try { await api("PUT", pnUrl(noteCur.c, noteCur.v), { markdown: await f.text() }); await noteChanged(tr("Patchnote enregistrée")); }
-  catch (x) { noteFail(x); }
+  try { await api("PUT", pnUrl(noteCur.c, noteCur.v), { markdown: await f.text(), base: noteCur.maj }); await noteChanged(tr("Patchnote enregistrée")); }
+  catch (x) { await noteFail(x); }
   finally { $("pnup").disabled = false; }
 };
 $("pndel").onclick = async () => {
   const b = $("pndel");
   if (!noteCur || !armed(b, tr("Confirmer la suppression"), tr("Supprimer la patchnote"))) return;
-  try { await api("DELETE", pnUrl(noteCur.c, noteCur.v)); await noteChanged(tr("Patchnote supprimée")); }
-  catch (x) { noteFail(x); }
+  try { await api("DELETE", pnUrl(noteCur.c, noteCur.v) + "?base=" + encodeURIComponent(noteCur.maj || "")); await noteChanged(tr("Patchnote supprimée")); }
+  catch (x) { await noteFail(x); }
 };
 $("pnclose").onclick = () => $("pn").close();
 $("pn").addEventListener("click", e => { if (e.target === $("pn")) $("pn").close(); }); // clic sur le fond
@@ -417,6 +456,7 @@ function applySettings(st) {
 $("logo").addEventListener("error", () => { $("logo").hidden = true; }); // URL injoignable ou bloquée : pas d'image cassée
 
 // ---------- fenêtre Paramètres ----------
+let setBase = null; // réglages tels qu'à l'ouverture de la fenêtre
 let setEnvs = []; // copie de travail : [{ id, libelle, suffixe, existing }]
 function renderEnvs() {
   const last = setEnvs.length - 1;
@@ -442,6 +482,7 @@ function logoPreview() {
   if (/^(https:\/\/|\/(?!\/))/.test(v)) { img.src = v; img.hidden = false; } else { img.removeAttribute("src"); img.hidden = true; }
 }
 function openSettings() {
+  setBase = S;
   $("sprod").value = S.produit; $("slang").value = S.langue; $("scomp").value = S.composants.join("\n");
   $("scol").value = S.couleur; $("scoltxt").textContent = S.couleur;
   $("slogo").value = S.logo; logoPreview();
@@ -452,6 +493,12 @@ function openSettings() {
 }
 function settingsFail(x) {
   if (x.status === 401) { setAuth(null); $("set").close(); $("lerr").textContent = tr("Session expirée : reconnecte-toi."); return; }
+  if (x.data && x.data.conflit) {
+    const now = x.data.actuelle, diff = objetDetail("reglages", setBase, now).join(" ; ");
+    setBase = now; applySettings(now);
+    $("serr").textContent = x.message + " " + tr("Changements : {0}.", diff) + " " + tr("Ta saisie est conservée. Clique à nouveau pour remplacer cette version, ou ferme puis rouvre la fenêtre pour en repartir.");
+    return;
+  }
   $("serr").textContent = x.message;
 }
 $("openset").onclick = openSettings;
@@ -488,6 +535,7 @@ $("sf").addEventListener("submit", async e => {
     couleur: $("scol").value, logo: $("slogo").value.trim(), langue: $("slang").value,
     numerotation: { release: $("stpl").value.trim(), version: $("sver").value.trim() },
     environnements: setEnvs.map(({ id, libelle, suffixe }) => ({ id, libelle, suffixe })),
+    base: setBase.maj,
   };
   if (!body.produit) { $("serr").textContent = tr("Indique le nom du produit."); return; }
   $("ssave").disabled = true; $("serr").textContent = "";
@@ -509,15 +557,15 @@ $("slogofile").onchange = async () => {
   $("slogoup").disabled = true; $("serr").textContent = "";
   try {
     const data = await new Promise((ok, ko) => { const fr = new FileReader(); fr.onload = () => ok(String(fr.result).split(",")[1] || ""); fr.onerror = ko; fr.readAsDataURL(f); });
-    const st = await api("PUT", "/api/logo", { data });
-    applySettings(st); $("slogo").value = st.logo; logoPreview(); toast(tr("Logo importé"));
+    const st = await api("PUT", "/api/logo", { data, base: setBase.maj });
+    applySettings(st); setBase = st; $("slogo").value = st.logo; logoPreview(); toast(tr("Logo importé"));
   } catch (x) { settingsFail(x); }
   finally { $("slogoup").disabled = false; }
 };
 $("slogodel").onclick = async () => {
   // Image importée : supprimée sur le serveur ; URL : simplement effacée (prise en compte à l'enregistrement).
   if (S.logo.startsWith("/api/logo") && $("slogo").value.trim() === S.logo) {
-    try { applySettings(await api("DELETE", "/api/logo")); toast(tr("Logo retiré")); } catch (x) { return settingsFail(x); }
+    try { applySettings(await api("DELETE", "/api/logo?base=" + encodeURIComponent(setBase.maj || ""))); setBase = S; toast(tr("Logo retiré")); } catch (x) { return settingsFail(x); }
   }
   $("slogo").value = ""; logoPreview();
 };
@@ -540,7 +588,7 @@ function notifFail(x, errId) {
 const fmtStamp = iso => { const d = new Date(iso); return isNaN(d) ? "" : lang === "en" ? d.toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" }) : d.toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" }); };
 const summary = l => {
   const n = {}; for (const d of l.destinataires) n[d.type] = (n[d.type] || 0) + 1;
-  return TYPES.filter(t => n[t]).map(t => t === "email" ? trn(n[t], "{0} e-mail", "{0} e-mails") : n[t] + " " + typeLabel(t)).join(", ") || tr("aucun destinataire");
+  return canaux(n);
 };
 // Tableau des résultats d'envoi (un par destinataire).
 const resultsTable = rs => `<table class="tbl"><thead><tr>${[tr("Résultat"), tr("Canal"), tr("Destinataire"), tr("Détail")].map(h => `<th>${esc(h)}</th>`).join("")}</tr></thead><tbody>${rs.map(r =>
@@ -569,7 +617,7 @@ function renderRows() {
   }).join("") || `<p class="hint">${esc(tr("Aucun destinataire."))}</p>`;
 }
 function editList(l) {
-  ntfEdit = { id: l ? l.id : null, rows: l ? l.destinataires.map(d => ({ ...d, saved: true })) : [{ type: "email", valeur: "", libelle: "", saved: false }] };
+  ntfEdit = { id: l ? l.id : null, base: l ? l.maj : undefined, rows: l ? l.destinataires.map(d => ({ ...d, saved: true })) : [{ type: "email", valeur: "", libelle: "", saved: false }] };
   $("ntfedtitle").textContent = l ? tr("Modifier « {0} »", l.nom) : tr("Nouvelle liste");
   $("ntfname").value = l ? l.nom : ""; $("ntferr").textContent = "";
   $("ntfedit").hidden = false; $("ntfadd").hidden = true;
@@ -617,10 +665,13 @@ $("ntfedit").addEventListener("submit", async e => {
   const destinataires = ntfEdit.rows.filter(d => d.valeur.trim()).map(d => ({ type: d.type, valeur: d.valeur.trim(), libelle: d.libelle.trim() }));
   $("ntfsave").disabled = true; $("ntferr").textContent = "";
   try {
-    if (ntfEdit.id) await api("PUT", "/api/notifications/listes/" + encodeURIComponent(ntfEdit.id), { nom, destinataires });
+    if (ntfEdit.id) await api("PUT", "/api/notifications/listes/" + encodeURIComponent(ntfEdit.id), { nom, destinataires, base: ntfEdit.base });
     else await api("POST", "/api/notifications/listes", { nom, destinataires });
     closeEdit(); await loadNotif(); renderNtf(); toast(tr("Liste « {0} » enregistrée", nom));
-  } catch (x) { notifFail(x, "ntferr"); }
+  } catch (x) {
+    notifFail(x, "ntferr");
+    if (x.data && x.data.conflit) { const now = x.data.actuelle; ntfEdit.base = now.maj; $("ntferr").textContent = conflictHelp(x, now.nom + ", " + summary(now)); await loadNotif(); renderNtf(); }
+  }
   finally { $("ntfsave").disabled = false; }
 });
 $("ntflists").addEventListener("click", async e => {
@@ -628,8 +679,8 @@ $("ntflists").addEventListener("click", async e => {
   const l = NT.listes.find(x => x.id === b.dataset.id); if (!l) return;
   if (b.dataset.l === "edit") return editList(l);
   if (!armed(b, tr("Confirmer la suppression"), tr("Supprimer"))) return;
-  try { await api("DELETE", "/api/notifications/listes/" + encodeURIComponent(l.id)); if (ntfEdit && ntfEdit.id === l.id) closeEdit(); await loadNotif(); renderNtf(); toast(tr("Liste « {0} » supprimée", l.nom)); }
-  catch (x) { notifFail(x, "ntferr"); }
+  try { await api("DELETE", "/api/notifications/listes/" + encodeURIComponent(l.id) + "?base=" + encodeURIComponent(l.maj || "")); if (ntfEdit && ntfEdit.id === l.id) closeEdit(); await loadNotif(); renderNtf(); toast(tr("Liste « {0} » supprimée", l.nom)); }
+  catch (x) { notifFail(x, "ntferr"); if (x.status === 409 || x.status === 404) { toast(x.message); await loadNotif(); renderNtf(); } }
 });
 
 // --- fenêtre Notifier : choix des listes, aperçu, envoi confirmé ---
@@ -723,12 +774,15 @@ $("cptedit").addEventListener("submit", async e => {
   const b = { nom: $("cptnom").value.trim(), role: $("cptrole").value, password: $("cptpwd").value };
   $("cptsave").disabled = true; $("cpterr").textContent = "";
   try {
-    if (cptEdit) await api("PUT", "/api/comptes/" + cptEdit.id, { ...b, actif: $("cptactif").checked });
+    if (cptEdit) await api("PUT", "/api/comptes/" + cptEdit.id, { ...b, actif: $("cptactif").checked, base: cptEdit.maj });
     else await api("POST", "/api/comptes", { ...b, identifiant: $("cptid").value.trim() });
     closeAccount(); toast(tr("Compte de {0} enregistré", b.nom));
     await load(); // son propre nom ou rôle a pu changer
     CPT = await api("GET", "/api/comptes"); renderAccounts();
-  } catch (x) { accountFail(x, "cpterr", "cpt"); }
+  } catch (x) {
+    accountFail(x, "cpterr", "cpt");
+    if (x.data && x.data.conflit) { const now = cptEdit = x.data.actuelle; $("cpterr").textContent = conflictHelp(x, now.nom + ", " + roleLabel(now.role) + ", " + etat(now.actif)); CPT = CPT.map(c => c.id === now.id ? now : c); renderAccounts(); }
+  }
   finally { $("cptsave").disabled = false; }
 });
 $("openmdp").onclick = () => { $("mdpf").reset(); $("mdpusr").value = me.identifiant; $("mdperr").textContent = ""; $("mdp").showModal(); };
