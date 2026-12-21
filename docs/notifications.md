@@ -56,7 +56,7 @@ Only one send can run at a time on the server.
 
 ## Recipient lists
 
-Once logged in, the **Notifications** button (next to **Settings**) opens list management.
+Once logged in, the **Notifications** button opens the recipient lists. Only an administrator can see the addresses, create or change a list, and send a test. An editor sees the name of each list and the number of recipients.
 
 A list has:
 
@@ -79,7 +79,7 @@ Good to know:
 - **Test** sends a test message to that recipient only. The subject starts with `[Test]`. Tests are not counted in the history.
 - Webhook URLs are secrets: anyone who knows one can post to the channel. Once saved, they are masked and cannot be edited. To change one, remove the line and add a new one.
 - Someone in two selected lists gets only one message.
-- **Recent sends** shows the history: date, release, lists, number of successes and failures.
+- **Recent sends** shows the history: date, author, release, lists, number of successes and failures.
 
 ## Message content
 
@@ -323,7 +323,7 @@ The request is not signed. Keep the URL secret and do not trigger anything irrev
 
 ## API and data file
 
-All routes require a session (otherwise 401). `POST` and `PUT` require `Content-Type: application/json` (otherwise 415).
+All routes require a session (otherwise 401). The `listes` and `tester` routes require an administrator (otherwise 403). For an editor, lists come without addresses or labels, and email addresses in results are masked. `POST` and `PUT` require `Content-Type: application/json` (otherwise 415).
 
 | Method | Route | Purpose |
 | --- | --- | --- |
@@ -368,10 +368,10 @@ docker compose cp shiplog:/app/data/notifications.json ./backup-notifications.js
 
 ### Access
 
-- Everything is restricted to logged-in users. No public route shows an address or URL.
+- Everything is restricted to logged-in users, and full addresses to administrators. No public route shows an address or URL.
 - Writes and sends require a session and JSON, like the rest of the API.
 - One send at a time, 500 distinct recipients at most per send.
-- Webhook URLs are masked in the interface and in results. A logged-in user can still read them through the API.
+- Webhook URLs are masked in the interface and in results. An administrator can still read them through the API.
 
 ### Validation
 
@@ -410,7 +410,6 @@ It is off by default. It is not in `docker-compose.yml`. The server logs a warni
 - Sending happens during the request: allow a few seconds for a few dozen recipients.
 - Email addresses with accents (SMTPUTF8) are not supported.
 - No unsubscribe link: remove the address from the list.
-- The history does not record who sent (shared password).
 
 ## Troubleshooting
 

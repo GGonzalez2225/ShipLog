@@ -6,7 +6,7 @@ The product name, its components, its environments, its appearance and the sugge
 
 ## Change the settings
 
-1. Log in (password `ADMIN_PASSWORD`).
+1. Log in with an administrator account.
 2. In the entry form, click **Settings**.
 3. Make your changes, then click **Save settings**.
 
@@ -140,16 +140,16 @@ To start with your own product, either:
 | Method | Route | Auth | Purpose |
 | --- | --- | --- | --- |
 | GET | `/api/settings` | no | Current settings |
-| PUT | `/api/settings` | yes, JSON | Replace all settings. `400` if invalid, `409` if an environment in use disappears, `413` above 20 KB. |
+| PUT | `/api/settings` | administrator, JSON | Replace all settings. `400` if invalid, `409` if an environment in use disappears, `413` above 20 KB. |
 | GET | `/api/logo` | no | Uploaded image (`404` if none) |
-| PUT | `/api/logo` | yes, JSON | `{ "data": "<base64>" }`: PNG, JPEG or WebP, 200 KB at most. Returns the settings. |
-| DELETE | `/api/logo` | yes | Delete the image. Returns the settings. |
+| PUT | `/api/logo` | administrator, JSON | `{ "data": "<base64>" }`: PNG, JPEG or WebP, 200 KB at most. Returns the settings. |
+| DELETE | `/api/logo` | administrator | Delete the image. Returns the settings. |
 
 The image is served with its exact type, `X-Content-Type-Options: nosniff` and a CSP `default-src 'none'; sandbox`.
 
 ```bash
 curl -s http://localhost:8080/api/settings
-curl -s -c cj -H "Content-Type: application/json" -d '{"password":"…"}' http://localhost:8080/api/login
+curl -s -c cj -H "Content-Type: application/json" -d '{"identifiant":"admin","password":"…"}' http://localhost:8080/api/login
 curl -s -b cj -X PUT -H "Content-Type: application/json" -d @settings.json http://localhost:8080/api/settings
 ```
 

@@ -8,12 +8,14 @@
 //   node scripts/demo.js --out <dossier> --port <port>
 //   npm run demo -- --lang en            données et messages envoyés en anglais
 //
-// Mot de passe de saisie de la démo : « demo » (variable DEMO_PASSWORD pour le changer).
+// Comptes de la démo : « admin » (administrateur) et « alice » (éditrice), mot de passe « demo »
+// (variable DEMO_PASSWORD pour le changer).
 // Chaque lancement régénère les données : les modifications faites pendant la démo sont perdues.
 
 const fs = require("node:fs");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
+const { hashPasswordSync, newCompte } = require("../lib/comptes.js");
 
 const ROOT = path.join(__dirname, "..");
 const arg = (name, def) => { const i = process.argv.indexOf(name); return i > 0 && process.argv[i + 1] ? process.argv[i + 1] : def; };
@@ -208,7 +210,7 @@ const notifications = {
     ] },
   ],
   historique: [
-    { date: "2026-12-02T10:15:00.000Z", release: "2026.12.1", version: "2.2.0", listes: [L("Équipe interne", "Internal team"), L("Clients", "Customers")], succes: 6, echecs: 0 },
+    { date: "2026-12-02T10:15:00.000Z", release: "2026.12.1", version: "2.2.0", listes: [L("Équipe interne", "Internal team"), L("Clients", "Customers")], succes: 6, echecs: 0, auteur: { identifiant: "admin", nom: "Admin" } },
   ],
 };
 
@@ -216,12 +218,17 @@ const notifications = {
 const byNum = n => releases.find(r => r.release === n);
 const [old, cur, dev] = ["2026.11.2", "2026.12.1", "2026.12.2-dev"].map(byNum);
 const devAvant = { ...dev, composants: { ...dev.composants, "nimbus-mobile": "3.2.1" }, notes: "", maj: "2026-12-07T08:50:00.000Z" };
+const ADMIN = { identifiant: "admin", nom: "Admin" }, ALICE = { identifiant: "alice", nom: "Alice Martin" };
 const journal = [
-  { date: cur.maj, action: "retrait", release: old.release, avant: { ...old, statut: "prod" }, apres: old, cause: cur.release },
-  { date: cur.maj, action: "creation", release: cur.release, avant: null, apres: cur },
-  { date: devAvant.maj, action: "creation", release: dev.release, avant: null, apres: devAvant },
-  { date: dev.maj, action: "modification", release: dev.release, avant: devAvant, apres: dev },
+  { date: cur.maj, auteur: ADMIN, action: "retrait", release: old.release, avant: { ...old, statut: "prod" }, apres: old, cause: cur.release },
+  { date: cur.maj, auteur: ADMIN, action: "creation", release: cur.release, avant: null, apres: cur },
+  { date: devAvant.maj, auteur: ALICE, action: "creation", release: dev.release, avant: null, apres: devAvant },
+  { date: dev.maj, auteur: ALICE, action: "modification", release: dev.release, avant: devAvant, apres: dev },
 ];
+
+// ---------- comptes ----------
+const password = process.env.DEMO_PASSWORD || "demo";
+const comptes = [newCompte(ADMIN.identifiant, ADMIN.nom, "admin", hashPasswordSync(password)), newCompte(ALICE.identifiant, ALICE.nom, "editeur", hashPasswordSync(password))];
 
 fs.mkdirSync(OUT, { recursive: true });
 fs.writeFileSync(path.join(OUT, "releases.json"), JSON.stringify(releases, null, 2));
@@ -229,12 +236,12 @@ fs.writeFileSync(path.join(OUT, "patchnotes.json"), JSON.stringify(notes, null, 
 fs.writeFileSync(path.join(OUT, "settings.json"), JSON.stringify(settings, null, 2));
 fs.writeFileSync(path.join(OUT, "notifications.json"), JSON.stringify(notifications, null, 2));
 fs.writeFileSync(path.join(OUT, "journal.jsonl"), journal.map(e => JSON.stringify(e) + "\n").join(""));
+fs.writeFileSync(path.join(OUT, "comptes.json"), JSON.stringify(comptes, null, 2));
 fs.rmSync(path.join(OUT, "logo"), { force: true }); // logo importé pendant une démo précédente
 console.log(`[demo] ShipLog, produit fictif « ${settings.produit} » : ${releases.length} releases, ${notes.length} patchnotes et ${notifications.listes.length} listes de notification écrites dans ${OUT}`);
 
 if (START) {
-  const password = process.env.DEMO_PASSWORD || "demo";
-  console.log(`[demo] Mot de passe de saisie : ${password} (Ctrl+C pour arrêter)`);
+  console.log(`[demo] Comptes : admin (administrateur) et alice (éditrice), mot de passe : ${password} (Ctrl+C pour arrêter)`);
   console.log(`[demo] API JSON de la prod : http://localhost:${PORT}/api/prod (voir docs/prod-api.md)`);
   const child = spawn(process.execPath, [path.join(ROOT, "server.js")], {
     stdio: "inherit",

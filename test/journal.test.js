@@ -36,7 +36,7 @@ const current = async id => (await call("GET", "/api/releases")).json.find(r => 
 
 before(async () => {
   await start();
-  const r = await call("POST", "/api/login", { password: "secret-test" }, false);
+  const r = await call("POST", "/api/login", { identifiant: "admin", password: "secret-test" }, false);
   cookie = r.headers.get("set-cookie").split(";")[0];
 });
 after(async () => { await stop(); fs.rmSync(DATA_DIR, { recursive: true, force: true }); });

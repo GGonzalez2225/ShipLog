@@ -58,7 +58,7 @@ before(async () => {
     stdio: "ignore",
   });
   await waitForServer(BASE, proc);
-  const login = await call("POST", "/api/login", { password: "secret-test" });
+  const login = await call("POST", "/api/login", { identifiant: "admin", password: "secret-test" });
   assert.equal(login.status, 200);
   cookie = login.headers.get("set-cookie").split(";")[0];
 });

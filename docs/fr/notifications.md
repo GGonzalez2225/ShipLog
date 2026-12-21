@@ -56,7 +56,7 @@ Un seul envoi peut tourner à la fois sur le serveur.
 
 ## Listes de destinataires
 
-Une fois connecté, le bouton **Notifications** (à côté de **Paramètres**) ouvre la gestion des listes.
+Une fois connecté, le bouton **Notifications** ouvre les listes de destinataires. Seul un administrateur voit les adresses, crée ou modifie une liste et envoie un test. Un éditeur voit le nom de chaque liste et le nombre de destinataires.
 
 Une liste a :
 
@@ -79,7 +79,7 @@ Bon à savoir :
 - **Tester** envoie un message de test à ce seul destinataire. Le sujet commence par `[Test]`. Les tests ne sont pas comptés dans l'historique.
 - Les URL de webhook sont des secrets : qui les connaît peut écrire dans le canal. Une fois enregistrées, elles s'affichent masquées et ne se modifient plus. Pour en changer, retirer la ligne et en ajouter une.
 - Une personne présente dans deux listes cochées ne reçoit qu'un message.
-- **Derniers envois** montre l'historique : date, release, listes, nombre de succès et d'échecs.
+- **Derniers envois** montre l'historique : date, auteur, release, listes, nombre de succès et d'échecs.
 
 ## Contenu du message
 
@@ -323,7 +323,7 @@ La requête n'est pas signée. Gardez l'URL secrète et ne déclenchez rien d'ir
 
 ## API et fichier de données
 
-Toutes les routes demandent une session (sinon 401). `POST` et `PUT` demandent `Content-Type: application/json` (sinon 415).
+Toutes les routes demandent une session (sinon 401). Les routes `listes` et `tester` demandent un administrateur (sinon 403). Pour un éditeur, les listes arrivent sans adresse ni libellé, et les adresses e-mail des résultats sont masquées. `POST` et `PUT` demandent `Content-Type: application/json` (sinon 415).
 
 | Méthode | Route | Rôle |
 | --- | --- | --- |
@@ -368,10 +368,10 @@ docker compose cp shiplog:/app/data/notifications.json ./backup-notifications.js
 
 ### Accès
 
-- Tout est réservé aux personnes connectées. Aucune route publique ne montre une adresse ou une URL.
+- Tout est réservé aux personnes connectées, et les adresses complètes aux administrateurs. Aucune route publique ne montre une adresse ou une URL.
 - Écritures et envois demandent une session et du JSON, comme le reste de l'API.
 - Un seul envoi à la fois, 500 destinataires distincts au plus par envoi.
-- Les URL de webhook sont masquées dans l'interface et dans les résultats. Une personne connectée peut tout de même les lire via l'API.
+- Les URL de webhook sont masquées dans l'interface et dans les résultats. Un administrateur peut tout de même les lire via l'API.
 
 ### Validation
 
@@ -410,7 +410,6 @@ Elle est désactivée par défaut. Elle n'est pas dans `docker-compose.yml`. Le 
 - L'envoi se fait pendant la requête : comptez quelques secondes pour quelques dizaines de destinataires.
 - Les adresses e-mail avec accents (SMTPUTF8) ne sont pas prises en charge.
 - Pas de lien de désinscription : retirez l'adresse de la liste.
-- L'historique ne dit pas qui a envoyé (mot de passe partagé).
 
 ## Dépannage
 

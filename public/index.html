@@ -129,6 +129,8 @@ label{display:block;font-size:14px;font-weight:500;margin:14px 0 6px}
     <form id="lf" class="login" novalidate>
       <h2 style="font-size:26px">Saisir une release</h2>
       <p class="hint" style="font-size:15px">La consultation est libre. Pour ajouter, modifier ou supprimer une release, connecte-toi.</p>
+      <label for="usr">Identifiant de connexion</label>
+      <input class="in" id="usr" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="40" required>
       <label for="pwd">Mot de passe</label>
       <input class="in" id="pwd" type="password" autocomplete="current-password" required>
       <p class="err" id="lerr" role="alert"></p>
@@ -136,6 +138,7 @@ label{display:block;font-size:14px;font-weight:500;margin:14px 0 6px}
     </form>
     <form id="f" novalidate hidden>
       <h2 id="ftitle" style="font-size:26px">Nouvelle release</h2>
+      <p class="hint" id="who"></p>
       <div class="row2">
         <div><label for="fnum">Release</label><input class="in mono" id="fnum" placeholder="2026.12.1" required></div>
         <div><label for="fdate">Date</label><input class="in" id="fdate" type="date" required></div>
@@ -152,7 +155,7 @@ label{display:block;font-size:14px;font-weight:500;margin:14px 0 6px}
       <label for="fnotes">Notes</label>
       <textarea class="in" id="fnotes" rows="3" placeholder="Ce qui change pour les utilisateurs"></textarea>
       <p class="err" id="ferr" role="alert"></p>
-      <div class="fbtns"><button class="btn" type="submit" id="save">Enregistrer</button><button type="button" id="reload" hidden>Recharger la version actuelle</button><button type="button" id="reset">Vider</button><button type="button" id="openset">Paramètres</button><button type="button" id="openntf">Notifications</button><button type="button" id="openjrn">Journal</button><button type="button" id="logout">Se déconnecter</button></div>
+      <div class="fbtns"><button class="btn" type="submit" id="save">Enregistrer</button><button type="button" id="reload" hidden>Recharger la version actuelle</button><button type="button" id="reset">Vider</button><button type="button" id="openset">Paramètres</button><button type="button" id="openntf">Notifications</button><button type="button" id="openjrn">Journal</button><button type="button" id="opencpt">Comptes</button><button type="button" id="openmdp">Changer mon mot de passe</button><button type="button" id="logout">Se déconnecter</button></div>
     </form>
   </aside>
 </main>
@@ -258,9 +261,10 @@ button.comp.hasnote{justify-content:flex-start;align-items:center}button.comp.ha
 </dialog>
 <style>
 /* fenêtres Notifications (listes de destinataires) et Notifier (envoi confirmé), visibles une fois connecté */
-#ntf,#snd,#jrn{border:0;border-radius:18px;padding:0;width:min(880px,calc(100vw - 32px));max-height:90vh;overflow:auto;background:var(--bg);color:var(--ink);box-shadow:0 20px 60px rgba(0,0,0,.35)}
-#ntf::backdrop,#snd::backdrop,#jrn::backdrop{background:rgba(13,20,32,.55)}
-#ntf form{border:1px solid var(--line);border-radius:14px;background:var(--soft);margin-top:12px}
+#ntf,#snd,#jrn,#cpt,#mdp{border:0;border-radius:18px;padding:0;width:min(880px,calc(100vw - 32px));max-height:90vh;overflow:auto;background:var(--bg);color:var(--ink);box-shadow:0 20px 60px rgba(0,0,0,.35)}
+#ntf::backdrop,#snd::backdrop,#jrn::backdrop,#cpt::backdrop,#mdp::backdrop{background:rgba(13,20,32,.55)}
+#mdp{width:min(480px,calc(100vw - 32px))}#mdp form{border:0;border-radius:0;background:none}
+#ntf form,#cpt form{border:1px solid var(--line);border-radius:14px;background:var(--soft);margin-top:12px}
 .ncard{border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:8px;display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}
 .ncard b{font-size:17px}.ncard .hint{margin:0;flex:1 1 200px}
 .ncard .acts button{min-height:40px;font-size:14px}
@@ -323,10 +327,49 @@ button.comp.hasnote{justify-content:flex-start;align-items:center}button.comp.ha
 <dialog id="jrn" aria-labelledby="jrntitle">
   <div class="pnin">
     <div class="pnhead"><h2 id="jrntitle" style="font-size:26px"></h2><button type="button" id="jrnclose" aria-label="Fermer">×</button></div>
-    <p class="hint">Chaque création, modification, retrait de prod ou suppression d'une release. Le journal ne dit pas qui a fait le changement : le mot de passe est partagé.</p>
+    <p class="hint">Chaque création, modification, retrait de prod ou suppression d'une release, avec la personne qui l'a fait.</p>
     <div id="jrnbody"></div>
     <p class="err" id="jrnerr" role="alert"></p>
   </div>
+</dialog>
+<dialog id="cpt" aria-labelledby="cpttitle">
+  <div class="pnin">
+    <div class="pnhead"><h2 id="cpttitle" style="font-size:26px">Comptes</h2><button type="button" id="cptclose" aria-label="Fermer">×</button></div>
+    <p class="hint">Un éditeur gère les releases et les patchnotes, et envoie les notifications. Un administrateur gère aussi les paramètres, les listes de destinataires et les comptes.</p>
+    <div id="cptlist" style="margin-top:12px"></div>
+    <button type="button" id="cptadd">+ Nouveau compte</button>
+    <form id="cptedit" class="pnin" novalidate hidden>
+      <h3 id="cptedtitle" style="font-size:20px">Nouveau compte</h3>
+      <div class="row2">
+        <div><label for="cptid">Identifiant de connexion</label><input class="in mono" id="cptid" maxlength="40" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="alice.martin" required></div>
+        <div><label for="cptnom">Nom affiché</label><input class="in" id="cptnom" maxlength="60" autocomplete="off" placeholder="Alice Martin" required></div>
+      </div>
+      <p class="hint">L'identifiant sert à se connecter et ne change plus ensuite. Le nom apparaît dans le journal.</p>
+      <label for="cptrole">Rôle</label>
+      <select class="in" id="cptrole"><option value="editeur">Éditeur</option><option value="admin">Administrateur</option></select>
+      <label for="cptpwd" id="cptpwdlab">Mot de passe</label>
+      <input class="in" id="cptpwd" type="password" maxlength="200" autocomplete="new-password">
+      <p class="hint" id="cptpwdhint"></p>
+      <label class="chk" id="cptactifrow"><input type="checkbox" id="cptactif"> <span>Compte actif (décocher coupe l'accès immédiatement)</span></label>
+      <p class="err" id="cpterr" role="alert"></p>
+      <div class="fbtns"><button class="btn" type="submit" id="cptsave">Enregistrer le compte</button><button type="button" id="cptcancel">Annuler</button></div>
+    </form>
+  </div>
+</dialog>
+<dialog id="mdp" aria-labelledby="mdptitle">
+  <form id="mdpf" class="pnin" novalidate>
+    <div class="pnhead"><h2 id="mdptitle" style="font-size:26px">Changer mon mot de passe</h2><button type="button" id="mdpclose" aria-label="Fermer">×</button></div>
+    <input id="mdpusr" autocomplete="username" hidden>
+    <label for="mdpold">Mot de passe actuel</label>
+    <input class="in" id="mdpold" type="password" autocomplete="current-password" required>
+    <label for="mdpnew">Nouveau mot de passe</label>
+    <input class="in" id="mdpnew" type="password" maxlength="200" autocomplete="new-password" required>
+    <p class="hint">10 caractères au minimum. Tes autres sessions seront déconnectées.</p>
+    <label for="mdpnew2">Confirmer le nouveau mot de passe</label>
+    <input class="in" id="mdpnew2" type="password" maxlength="200" autocomplete="new-password" required>
+    <p class="err" id="mdperr" role="alert"></p>
+    <div class="fbtns"><button class="btn" type="submit" id="mdpsave">Changer le mot de passe</button></div>
+  </form>
 </dialog>
 <script src="markdown.js"></script>
 <script src="i18n.js"></script>

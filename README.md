@@ -23,7 +23,8 @@ Everything is configurable: product name, components, environments, color, logo 
 - **Suggested release numbers** from a configurable template (`2026.12.2`, `2026.12.3-dev`). No format is enforced.
 - **Public JSON API** of the production release, for dashboards (Grafana, ThingsBoard…).
 - **Notifications** when a release goes to production: email, webhook, Teams, Slack. Always confirmed before sending.
-- **Edit log**: every change to a release is recorded, with its content before and after.
+- **Edit log**: every change to a release is recorded, with its author and its content before and after.
+- **Personal accounts** with two roles: editor and administrator.
 - **Edit conflicts detected**: two people cannot overwrite each other's changes without knowing.
 - **English and French** interface.
 - **Zero npm dependencies**, strict CSP, signed sessions, brute-force protection.
@@ -48,7 +49,7 @@ cp .env.example .env        # set ADMIN_PASSWORD and SESSION_SECRET
 docker compose up -d --build
 ```
 
-Open http://localhost:8080. Change the port with `HOST_PORT` in `.env`.
+Open http://localhost:8080 and log in as `admin` with your `ADMIN_PASSWORD`. Change the port with `HOST_PORT` in `.env`.
 
 Generate a `SESSION_SECRET`:
 
@@ -75,7 +76,7 @@ ADMIN_PASSWORD=my-password node server.js                # Linux / macOS
 $env:ADMIN_PASSWORD="my-password"; node server.js        # PowerShell
 ```
 
-The app listens on http://localhost:3000.
+The app listens on http://localhost:3000. The username is `admin`.
 
 ### Demo
 
@@ -83,7 +84,7 @@ The app listens on http://localhost:3000.
 npm run demo -- --lang en
 ```
 
-Starts ShipLog on http://localhost:3001 with fictional data (product Nimbus, a custom `uat` environment, releases, patch notes, notification lists). Password: `demo`. The data is regenerated on each run in `demo-data/`. Your real data (`data/`) is never touched.
+Starts ShipLog on http://localhost:3001 with fictional data (product Nimbus, a custom `uat` environment, releases, patch notes, notification lists). Accounts: `admin` (administrator) and `alice` (editor), password `demo`. The data is regenerated on each run in `demo-data/`. Your real data (`data/`) is never touched.
 
 Options: `node scripts/demo.js --no-start` (generate only), `--out <folder>`, `--port <port>`. Without `--lang en`, the data is in French. Set `DEMO_PASSWORD` to change the password.
 
@@ -93,7 +94,7 @@ Options: `node scripts/demo.js --no-start` (generate only), `--out <folder>`, `-
 
 | Variable | Purpose | Default |
 | --- | --- | --- |
-| `ADMIN_PASSWORD` | Password for editing. Empty: read-only. | required with Compose |
+| `ADMIN_PASSWORD` | Creates the `admin` account on first start, then no longer used (see [Accounts](#accounts)). Without it or any account: read-only. | required with Compose |
 | `SESSION_SECRET` | Key used to sign sessions | random at each start |
 | `SESSION_HOURS` | Session lifetime in hours | `12` |
 | `COOKIE_SECURE` | `true` when served over HTTPS | `false` |
@@ -126,6 +127,32 @@ The interface is available in English and French. It follows the browser languag
 
 Notifications do not depend on the interface language, because they may go to customers. Choose theirs in **Settings**, **Language of sent messages**. The default is French.
 
+## Accounts
+
+Anyone who can reach ShipLog can read it. You need an account to make changes.
+
+| | Editor | Administrator |
+| --- | --- | --- |
+| Releases, patch notes, edit log | yes | yes |
+| Send notifications | yes, without seeing full addresses | yes |
+| Settings, recipient lists, accounts | no | yes |
+
+On first start, ShipLog creates the `admin` account with the password in `ADMIN_PASSWORD`. Changing this variable later has no effect.
+
+1. Log in as `admin` and click **Accounts**.
+2. Create one account per person, with a password of at least 10 characters.
+3. Each person can then click **Change my password**.
+
+When someone leaves, clear **Active account**. Their access stops immediately. Accounts are not deleted, so a username always refers to the same person in the edit log.
+
+If no administrator can log in any more, reset the `admin` account with the current value of `ADMIN_PASSWORD`:
+
+```bash
+docker compose stop
+docker compose run --rm shiplog node server.js reset-admin
+docker compose up -d
+```
+
 ## Notifications
 
 When a release goes to production, ShipLog offers to notify recipient lists.
@@ -143,9 +170,9 @@ Details, Teams and Slack setup, payloads, troubleshooting: [docs/notifications.m
 
 Once signed in, click **Edit log** in the form to see every change made to releases. The **Edit log** button on a release shows its changes only.
 
-ShipLog records creations, edits, deletions, and production releases retired by a new one. A deleted release keeps its full content in the log. The window shows the latest 200 entries; the file keeps them all.
+ShipLog records creations, edits, deletions, and production releases retired by a new one, with the person who made the change. Entries older than the accounts have no author. A deleted release keeps its full content in the log. The window shows the latest 200 entries; the file keeps them all.
 
-If someone changes a release while you are editing it, ShipLog refuses to save and shows what changed. Your input is kept. You can then replace the current version or reload it.
+If someone changes a release while you are editing it, ShipLog refuses to save and shows what changed and who changed it. Your input is kept. You can then replace the current version or reload it.
 
 ## Production API
 
@@ -166,6 +193,7 @@ Data is stored as JSON files in `DATA_DIR`, in the Docker volume `shiplog-data`:
 | `releases.json` | Releases |
 | `patchnotes.json` | Patch notes |
 | `settings.json` | Product settings |
+| `comptes.json` | Accounts. Passwords are hashed (scrypt), never stored in clear text. |
 | `notifications.json` | Recipient lists and send history. Contains customer addresses and secret URLs: protect it. |
 | `journal.jsonl` | Edit log, one JSON object per line. Keeps the content of deleted releases. |
 | `logo` | Uploaded logo, if any |
@@ -191,9 +219,9 @@ docker compose restart
 
 Read this before exposing the service.
 
-- **Use HTTPS outside a local network.** Without it, the password travels in clear text. Put the service behind a reverse proxy (Traefik, Nginx, Caddy, a cloud load balancer) and set `COOKIE_SECURE=true`.
-- **One shared password.** The edit log records what changed and when, not who did it. Change the password when someone leaves the team: after a restart, all open sessions are invalidated.
-- **Brute-force protection.** 5 failed logins from one IP block that IP for 15 minutes. Behind a proxy, every request seems to come from the proxy: set `TRUST_PROXY=true`. Do not set it if the service port can also be reached without the proxy, or anyone could fake their IP with `X-Forwarded-For`.
+- **Use HTTPS outside a local network.** Without it, passwords travel in clear text. Put the service behind a reverse proxy (Traefik, Nginx, Caddy, a cloud load balancer) and set `COOKIE_SECURE=true`.
+- **One account per person.** Do not share accounts, or the edit log loses its meaning. Disabling an account or changing its password ends its open sessions immediately. Names of authors are only visible to logged-in people.
+- **Brute-force protection.** 5 failed logins on an account from one IP block that IP for this account for 15 minutes. 20 failures from one IP, all accounts included, block it completely. Behind a proxy, every request seems to come from the proxy: set `TRUST_PROXY=true`. Do not set it if the service port can also be reached without the proxy, or anyone could fake their IP with `X-Forwarded-For`.
 
 ## API
 
@@ -209,7 +237,7 @@ ShipLog has two public routes. Neither needs authentication.
 
 ```
 server.js          Node.js HTTP server (API and static files)
-lib/               Edit log, and notifications (SMTP client, webhooks, routes)
+lib/               Accounts, edit log, and notifications (SMTP client, webhooks, routes)
 public/            Interface in plain HTML, CSS and JavaScript
 seed/              Initial settings and releases, copied on first start
 docs/              Detailed documentation (English, French in docs/fr/)

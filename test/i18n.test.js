@@ -16,7 +16,7 @@ const STR = '"((?:[^"\\\\]|\\\\.)*)"';
 // Textes traduits dans le code : tr("…"), L("…"), trIn(langue, "…"), trn(n, "…", "…").
 function codeKeys() {
   const keys = new Set();
-  for (const f of ["server.js", "lib/notify.js", "lib/smtp.js", "lib/notifications-api.js", "public/app.js"]) {
+  for (const f of ["server.js", "lib/notify.js", "lib/smtp.js", "lib/notifications-api.js", "lib/comptes.js", "public/app.js"]) {
     const src = read(f);
     for (const re of [`\\b(?:tr|L)\\(\\s*${STR}`, `\\btrIn\\([\\w.]+, ${STR}`]) for (const m of src.matchAll(new RegExp(re, "g"))) keys.add(JSON.parse('"' + m[1] + '"'));
     for (const m of src.matchAll(new RegExp(`\\btrn\\([^"]+, ${STR}, ${STR}`, "g"))) { keys.add(m[1]); keys.add(m[2]); }
@@ -31,7 +31,7 @@ function pageTexts() {
   return out.map(s => s.trim()).filter(s => /\p{L}/u.test(s));
 }
 // Identiques dans les deux langues, ou jamais traduits.
-const NEUTRES = new Set(["ShipLog", "Releases", "FR", "EN", "Français", "English", "Langue / Language", "{AAAA}", "{MM}", "{N}", "{ENV}", "api&#10;web", "https://…"]);
+const NEUTRES = new Set(["ShipLog", "Releases", "FR", "EN", "Français", "English", "Langue / Language", "{AAAA}", "{MM}", "{N}", "{ENV}", "api&#10;web", "https://…", "alice.martin", "Alice Martin"]);
 
 test("dictionnaire : chaque texte a sa traduction, aucune entrée inutile", () => {
   const page = pageTexts(), used = new Set([...codeKeys(), ...page]);
@@ -90,7 +90,7 @@ test("API : erreurs dans la langue de la requête, réglage « langue »", async
     const errs = await Promise.all(["en", "fr", "en-US", "fr-FR"].map(l => call("PUT", "/api/releases/x", {}, { "Accept-Language": l })));
     assert.deepEqual(errs.map(e => e.json.error), ["Login required.", "Connexion requise.", "Login required.", "Connexion requise."]);
 
-    const login = await call("POST", "/api/login", { password: "secret-test" });
+    const login = await call("POST", "/api/login", { identifiant: "admin", password: "secret-test" });
     const auth = { Cookie: login.headers.get("set-cookie").split(";")[0], "Accept-Language": "en" };
     const st = (await call("GET", "/api/settings")).json;
     assert.equal(st.langue, "fr");

@@ -18,7 +18,7 @@ const ENV_REQUIS = ["dev", "prod"];
 const envLabel = id => id === RETIREE ? tr("retirée") : (S.environnements.find(e => e.id === id) || { libelle: id }).libelle;
 const promoteLabel = () => tr("Mettre en {0}", envLabel("prod"));
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-let rels = [], editing = null, editBase = null /* release telle qu'à l'ouverture du formulaire */, dirty = false, authed = false, loaded = false, forceSame = false;
+let rels = [], editing = null, editBase = null /* release telle qu'à l'ouverture du formulaire */, dirty = false, me = null /* compte connecté : { identifiant, nom, role } */, authed = false, loaded = false, forceSame = false;
 // Patchnotes existantes, une par composant et version (le contenu est chargé à l'ouverture).
 let noteIdx = new Set();
 const nk = (c, v) => c + "\n" + v;
@@ -127,7 +127,16 @@ function renderList() {
   }).join("");
 }
 function render() { renderProd(); renderList(); }
-function setAuth(v) { authed = v; if (!v) NT = null; /* listes (adresses, URL secrètes) oubliées à la déconnexion */ $("lf").hidden = v; $("f").hidden = !v; render(); }
+const isAdmin = () => !!me && me.role === "admin";
+const roleLabel = r => r === "admin" ? tr("Administrateur") : tr("Éditeur");
+const whoText = () => { $("who").textContent = me ? tr("Connecté : {0} ({1})", me.nom, roleLabel(me.role)) : ""; };
+function setAuth(compte) {
+  me = compte || null; authed = !!me;
+  if (!me) { NT = null; /* listes (adresses, URL secrètes) oubliées à la déconnexion */ for (const d of ["cpt", "mdp"]) $(d).close(); }
+  $("lf").hidden = authed; $("f").hidden = !authed;
+  $("openset").hidden = $("opencpt").hidden = !isAdmin();
+  whoText(); render();
+}
 
 // ---------- formulaire ----------
 function crow(name = "", ver = "") {
@@ -189,7 +198,7 @@ async function save(e) {
     dirty = false; await load(); blank(); toast(tr("Release {0} enregistrée", num));
     if (r.statut === "prod" && !wasProd) offerNotify(num);
   } catch (x) {
-    if (x.status === 401) { setAuth(false); $("lerr").textContent = tr("Session expirée : reconnecte-toi."); }
+    if (x.status === 401) { setAuth(null); $("lerr").textContent = tr("Session expirée : reconnecte-toi."); }
     else if (x.data && x.data.conflit) err(conflictText(x));
     else err(x.message);
   } finally { $("save").disabled = false; }
@@ -220,7 +229,7 @@ async function promote(r, b) {
   b.disabled = true; // évite une double création pendant la requête
   const p = { release: num, version: r.version, date: today(), statut: "prod", composants: { ...r.composants }, notes: I18N.trIn(S.langue, "Mise en prod de la release {0}.", r.release) };
   try { await api("PUT", "/api/releases/" + encodeURIComponent(num), { ...p, create: true }); await load(); toast(tr("Release {0} créée en {1} depuis {2}", num, envLabel("prod"), r.release)); offerNotify(num); }
-  catch (x) { if (x.status === 401) setAuth(false); toast(x.message); b.disabled = false; b.textContent = promoteLabel(); }
+  catch (x) { if (x.status === 401) setAuth(null); toast(x.message); b.disabled = false; b.textContent = promoteLabel(); }
 }
 async function act(e) {
   const b = e.target.closest("button[data-a]"); if (!b) return;
@@ -236,15 +245,17 @@ async function act(e) {
   if (a === "del") {
     if (!armed(b, tr("Confirmer la suppression"), tr("Supprimer"))) return;
     try { await api("DELETE", "/api/releases/" + encodeURIComponent(r.release) + "?base=" + encodeURIComponent(b.dataset.maj)); await load(); toast(tr("Release {0} supprimée", r.release)); }
-    catch (x) { if (x.status === 401) setAuth(false); else if (x.status === 409) await load(); toast(x.message); }
+    catch (x) { if (x.status === 401) setAuth(null); else if (x.status === 409) await load(); toast(x.message); }
   }
 }
 
 // ---------- chargement ----------
 async function load() {
   try {
-    const [r, n, st] = await Promise.all([api("GET", "/api/releases"), api("GET", "/api/patchnotes").catch(() => null), api("GET", "/api/settings").catch(() => null)]);
+    const [r, n, st, moi] = await Promise.all([api("GET", "/api/releases"), api("GET", "/api/patchnotes").catch(() => null), api("GET", "/api/settings").catch(() => null), authed ? api("GET", "/api/me").catch(() => null) : null]);
     rels = r;
+    // Rôle ou nom changé par un administrateur. Une session coupée n'est signalée qu'à la prochaine action, pour garder la saisie à l'écran.
+    if (authed && moi && moi.compte && JSON.stringify(moi.compte) !== JSON.stringify(me)) setAuth(moi.compte);
     // Réglages modifiés par quelqu'un d'autre : appliqués au prochain rafraîchissement.
     if (st && JSON.stringify(st) !== JSON.stringify(S)) applySettings(st);
     if (n) noteIdx = new Set(n.map(x => nk(x.composant, x.version)));
@@ -287,6 +298,7 @@ function journalDetail(e) {
   if (!e.avant || !e.apres) return changes(null, e.avant || e.apres).map(c => tr("{0} : {1}", c.champ.startsWith("c:") ? c.champ.slice(2) : fieldLabel(c.champ), c.a)).join("\n");
   return changes(e.avant, e.apres).map(changeText).join("\n") || tr("Aucun changement de contenu");
 }
+const authorCell = a => a ? `<span title="${esc(a.identifiant)}">${esc(a.nom)}</span>` : "—"; // absent des entrées d'avant les comptes
 let jrnRel = null;
 async function openJournal(release) {
   jrnRel = release;
@@ -296,12 +308,12 @@ async function openJournal(release) {
   try {
     const j = await api("GET", "/api/journal" + (release ? "?release=" + encodeURIComponent(release) : ""));
     if (jrnRel !== release) return; // un autre journal a été ouvert entre-temps
-    $("jrnbody").innerHTML = j.entrees.length ? `<table class="tbl"><thead><tr><th>${esc(tr("Date"))}</th><th>${esc(tr("Action"))}</th>${release ? "" : `<th>${esc(tr("Release"))}</th>`}<th>${esc(tr("Détail"))}</th></tr></thead><tbody>${j.entrees.map(e =>
-      `<tr><td>${esc(fmtStamp(e.date))}</td><td>${esc(actionLabel(e.action))}${e.cause ? "<br>" + esc(tr("remplacée par {0}", e.cause)) : ""}</td>${release ? "" : '<td class="mono">' + esc(e.release) + "</td>"}<td class="jd">${esc(journalDetail(e))}</td></tr>`).join("")}</tbody></table>${j.total > j.entrees.length ? `<p class="hint">${esc(tr("{0} entrées les plus récentes sur {1}.", j.entrees.length, j.total))}</p>` : ""}`
+    $("jrnbody").innerHTML = j.entrees.length ? `<table class="tbl"><thead><tr><th>${esc(tr("Date"))}</th><th>${esc(tr("Auteur"))}</th><th>${esc(tr("Action"))}</th>${release ? "" : `<th>${esc(tr("Release"))}</th>`}<th>${esc(tr("Détail"))}</th></tr></thead><tbody>${j.entrees.map(e =>
+      `<tr><td>${esc(fmtStamp(e.date))}</td><td>${authorCell(e.auteur)}</td><td>${esc(actionLabel(e.action))}${e.cause ? "<br>" + esc(tr("remplacée par {0}", e.cause)) : ""}</td>${release ? "" : '<td class="mono">' + esc(e.release) + "</td>"}<td class="jd">${esc(journalDetail(e))}</td></tr>`).join("")}</tbody></table>${j.total > j.entrees.length ? `<p class="hint">${esc(tr("{0} entrées les plus récentes sur {1}.", j.entrees.length, j.total))}</p>` : ""}`
       : `<p class="hint">${esc(tr("Aucune modification enregistrée."))}</p>`;
   } catch (x) {
     $("jrnbody").innerHTML = "";
-    if (x.status === 401) { $("jrn").close(); setAuth(false); $("lerr").textContent = tr("Session expirée : reconnecte-toi."); } else $("jrnerr").textContent = x.message;
+    if (x.status === 401) { $("jrn").close(); setAuth(null); $("lerr").textContent = tr("Session expirée : reconnecte-toi."); } else $("jrnerr").textContent = x.message;
   }
 }
 $("openjrn").onclick = () => openJournal(null);
@@ -329,7 +341,7 @@ async function openNote(c, v) {
   } catch (x) { $("pnbody").innerHTML = '<p class="err">' + esc(x.message) + "</p>"; }
 }
 async function noteChanged(msg) { const { c, v } = noteCur; await load(); await openNote(c, v); toast(msg); }
-function noteFail(x) { if (x.status === 401) { setAuth(false); $("pnacts").hidden = true; } $("pnerr").textContent = x.message; }
+function noteFail(x) { if (x.status === 401) { setAuth(null); $("pnacts").hidden = true; } $("pnerr").textContent = x.message; }
 $("pnup").onclick = () => $("pnfile").click();
 $("pnfile").onchange = async () => {
   const f = $("pnfile").files[0]; $("pnfile").value = "";
@@ -356,11 +368,15 @@ $("q").addEventListener("input", renderList);
 $("fst").addEventListener("change", renderList);
 $("lf").addEventListener("submit", async e => {
   e.preventDefault(); $("lerr").textContent = ""; $("lbtn").disabled = true;
-  try { await api("POST", "/api/login", { password: $("pwd").value }); $("pwd").value = ""; setAuth(true); blank(); }
+  try {
+    const r = await api("POST", "/api/login", { identifiant: $("usr").value, password: $("pwd").value });
+    $("pwd").value = ""; setAuth(r.compte);
+    if (!dirty) blank(); // session expirée pendant une saisie : elle est retrouvée après reconnexion
+  }
   catch (x) { $("lerr").textContent = x.message; }
   finally { $("lbtn").disabled = false; }
 });
-$("logout").onclick = async () => { try { await api("POST", "/api/logout"); } catch { /* ignore */ } setAuth(false); };
+$("logout").onclick = async () => { try { await api("POST", "/api/logout"); } catch { /* ignore */ } dirty = false; editing = null; setAuth(null); };
 
 // ---------- réglages : application à l'interface ----------
 // Couleur du texte posé sur la couleur principale (même calcul que onColor côté serveur).
@@ -435,7 +451,7 @@ function openSettings() {
   $("set").showModal();
 }
 function settingsFail(x) {
-  if (x.status === 401) { setAuth(false); $("set").close(); $("lerr").textContent = tr("Session expirée : reconnecte-toi."); return; }
+  if (x.status === 401) { setAuth(null); $("set").close(); $("lerr").textContent = tr("Session expirée : reconnecte-toi."); return; }
   $("serr").textContent = x.message;
 }
 $("openset").onclick = openSettings;
@@ -518,7 +534,7 @@ const maskDest = d => d.type === "email" ? d.valeur : maskUrl(d.valeur);
 let NT = null; // { listes, historique, email, lienPublic }
 async function loadNotif() { NT = await api("GET", "/api/notifications"); return NT; }
 function notifFail(x, errId) {
-  if (x.status === 401) { setAuth(false); $("ntf").close(); $("snd").close(); $("lerr").textContent = tr("Session expirée : reconnecte-toi."); return; }
+  if (x.status === 401) { setAuth(null); $("ntf").close(); $("snd").close(); $("lerr").textContent = tr("Session expirée : reconnecte-toi."); return; }
   $(errId).textContent = x.message;
 }
 const fmtStamp = iso => { const d = new Date(iso); return isNaN(d) ? "" : lang === "en" ? d.toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" }) : d.toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" }); };
@@ -535,10 +551,10 @@ let ntfEdit = null; // { id|null, rows: [{ type, valeur, libelle, saved }] }
 function renderNtf() {
   $("ntfsmtp").textContent = NT.email ? tr("Envoi d'e-mails : configuré sur le serveur.") : tr("Envoi d'e-mails : non configuré (variables SMTP_* du serveur). Webhooks, Teams et Slack fonctionnent sans.");
   $("ntflists").innerHTML = NT.listes.length ? NT.listes.map(l => `<div class="ncard"><b>${esc(l.nom)}</b><p class="hint">${esc(summary(l))}</p>
-    <div class="acts"><button type="button" data-l="edit" data-id="${esc(l.id)}">${esc(tr("Modifier"))}</button><button type="button" data-l="del" data-id="${esc(l.id)}">${esc(tr("Supprimer"))}</button></div></div>`).join("")
+    ${isAdmin() ? `<div class="acts"><button type="button" data-l="edit" data-id="${esc(l.id)}">${esc(tr("Modifier"))}</button><button type="button" data-l="del" data-id="${esc(l.id)}">${esc(tr("Supprimer"))}</button></div>` : ""}</div>`).join("")
     : `<div class="empty" style="margin-bottom:10px">${esc(tr("Aucune liste pour l'instant."))}</div>`;
-  $("ntfhist").innerHTML = NT.historique.length ? `<table class="tbl"><thead><tr>${[tr("Date"), tr("Release"), tr("Listes"), tr("Envoyés"), tr("Échecs")].map(h => `<th>${esc(h)}</th>`).join("")}</tr></thead><tbody>${NT.historique.slice(0, 15).map(h =>
-    `<tr><td>${esc(fmtStamp(h.date))}</td><td class="mono">${esc(h.release)}</td><td>${esc((h.listes || []).join(", "))}</td><td>${esc(h.succes)}</td><td class="${h.echecs ? "ko" : ""}">${esc(h.echecs)}</td></tr>`).join("")}</tbody></table>`
+  $("ntfhist").innerHTML = NT.historique.length ? `<table class="tbl"><thead><tr>${[tr("Date"), tr("Auteur"), tr("Release"), tr("Listes"), tr("Envoyés"), tr("Échecs")].map(h => `<th>${esc(h)}</th>`).join("")}</tr></thead><tbody>${NT.historique.slice(0, 15).map(h =>
+    `<tr><td>${esc(fmtStamp(h.date))}</td><td>${authorCell(h.auteur)}</td><td class="mono">${esc(h.release)}</td><td>${esc((h.listes || []).join(", "))}</td><td>${esc(h.succes)}</td><td class="${h.echecs ? "ko" : ""}">${esc(h.echecs)}</td></tr>`).join("")}</tbody></table>`
     : `<p class="hint">${esc(tr("Aucun envoi pour l'instant."))}</p>`;
 }
 function renderRows() {
@@ -559,7 +575,7 @@ function editList(l) {
   $("ntfedit").hidden = false; $("ntfadd").hidden = true;
   renderRows(); $("ntfname").focus();
 }
-function closeEdit() { ntfEdit = null; $("ntfedit").hidden = true; $("ntfadd").hidden = false; }
+function closeEdit() { ntfEdit = null; $("ntfedit").hidden = true; $("ntfadd").hidden = !isAdmin(); }
 async function openNtf() {
   closeEdit();
   try { await loadNotif(); } catch (x) { return notifFail(x, "lerr"); }
@@ -631,7 +647,7 @@ async function openSend(release, afterPromote) {
     + " " + tr("Choisis les listes à prévenir, vérifie le message, puis confirme l'envoi. Rien ne part sans confirmation.");
   $("sndchoose").hidden = false; $("sndres").hidden = true; $("sndres").innerHTML = ""; $("snderr").textContent = "";
   $("sndlists").innerHTML = NT.listes.length ? NT.listes.map(l => `<label class="chk"><input type="checkbox" value="${esc(l.id)}"${l.destinataires.length ? "" : " disabled"}> <span><b>${esc(l.nom)}</b> <span class="hint">${esc(summary(l))}</span></span></label>`).join("")
-    : `<p class="hint">${esc(tr("Aucune liste de destinataires : crée-en dans la fenêtre Notifications."))}</p>`;
+    : `<p class="hint">${esc(isAdmin() ? tr("Aucune liste de destinataires : crée-en dans la fenêtre Notifications.") : tr("Aucune liste de destinataires : un administrateur peut en créer."))}</p>`;
   $("sndwarn").textContent = NT.email ? "" : tr("L'envoi d'e-mails n'est pas configuré sur le serveur : les adresses e-mail seront en échec.");
   $("sndgo").hidden = false; $("sndgo").disabled = true; $("sndgo").textContent = tr("Envoyer");
   $("sndnone").textContent = tr("Ne notifier personne");
@@ -669,6 +685,64 @@ $("sndgo").onclick = async () => {
   } catch (x) { notifFail(x, "snderr"); $("sndgo").disabled = false; $("sndgo").textContent = tr("Envoyer"); }
 };
 
+// ---------- comptes (administrateurs) et mot de passe personnel ----------
+let CPT = [], cptEdit = null; // compte en cours de modification, null pour un nouveau
+function accountFail(x, errId, dialog) {
+  if (x.status === 401) { setAuth(null); $("lerr").textContent = tr("Session expirée : reconnecte-toi."); return; }
+  if (x.status === 403) { $(dialog).close(); load(); toast(x.message); return; }
+  $(errId).textContent = x.message;
+}
+function renderAccounts() {
+  $("cptlist").innerHTML = CPT.map(c => `<div class="ncard"><b>${esc(c.nom)}</b><p class="hint"><span class="mono">${esc(c.identifiant)}</span> · ${esc(roleLabel(c.role))}${c.actif ? "" : " · " + esc(tr("désactivé"))}</p>
+    <div class="acts"><button type="button" data-id="${esc(c.id)}">${esc(tr("Modifier"))}</button></div></div>`).join("");
+}
+function editAccount(c) {
+  cptEdit = c;
+  $("cptedtitle").textContent = c ? tr("Modifier « {0} »", c.nom) : tr("Nouveau compte");
+  $("cptid").value = c ? c.identifiant : ""; $("cptid").readOnly = !!c;
+  $("cptnom").value = c ? c.nom : ""; $("cptrole").value = c ? c.role : "editeur";
+  $("cptpwd").value = ""; $("cptpwdlab").textContent = c ? tr("Nouveau mot de passe") : tr("Mot de passe");
+  $("cptpwdhint").textContent = c ? tr("Vide : inchangé. Un nouveau mot de passe déconnecte la personne.") : tr("10 caractères au minimum. Transmets-le à la personne, qui pourra le changer.");
+  $("cptactif").checked = c ? c.actif : true; $("cptactifrow").hidden = !c;
+  $("cpterr").textContent = ""; $("cptedit").hidden = false; $("cptadd").hidden = true;
+  $(c ? "cptnom" : "cptid").focus();
+}
+function closeAccount() { cptEdit = null; $("cptedit").hidden = true; $("cptadd").hidden = false; $("cptpwd").value = ""; }
+async function openAccounts() {
+  closeAccount();
+  try { CPT = await api("GET", "/api/comptes"); } catch (x) { return x.status === 401 ? accountFail(x) : (load(), toast(x.message)); }
+  renderAccounts(); $("cpt").showModal();
+}
+$("opencpt").onclick = openAccounts;
+$("cptclose").onclick = () => $("cpt").close();
+$("cptadd").onclick = () => editAccount(null);
+$("cptcancel").onclick = closeAccount;
+$("cptlist").addEventListener("click", e => { const b = e.target.closest("button[data-id]"); if (b) editAccount(CPT.find(c => c.id === b.dataset.id)); });
+$("cptedit").addEventListener("submit", async e => {
+  e.preventDefault();
+  const b = { nom: $("cptnom").value.trim(), role: $("cptrole").value, password: $("cptpwd").value };
+  $("cptsave").disabled = true; $("cpterr").textContent = "";
+  try {
+    if (cptEdit) await api("PUT", "/api/comptes/" + cptEdit.id, { ...b, actif: $("cptactif").checked });
+    else await api("POST", "/api/comptes", { ...b, identifiant: $("cptid").value.trim() });
+    closeAccount(); toast(tr("Compte de {0} enregistré", b.nom));
+    await load(); // son propre nom ou rôle a pu changer
+    CPT = await api("GET", "/api/comptes"); renderAccounts();
+  } catch (x) { accountFail(x, "cpterr", "cpt"); }
+  finally { $("cptsave").disabled = false; }
+});
+$("openmdp").onclick = () => { $("mdpf").reset(); $("mdpusr").value = me.identifiant; $("mdperr").textContent = ""; $("mdp").showModal(); };
+$("mdpclose").onclick = () => $("mdp").close();
+$("mdp").addEventListener("close", () => $("mdpf").reset());
+$("mdpf").addEventListener("submit", async e => {
+  e.preventDefault();
+  if ($("mdpnew").value !== $("mdpnew2").value) { $("mdperr").textContent = tr("Les deux nouveaux mots de passe sont différents."); return; }
+  $("mdpsave").disabled = true; $("mdperr").textContent = "";
+  try { await api("PUT", "/api/me/password", { actuel: $("mdpold").value, nouveau: $("mdpnew").value }); $("mdp").close(); toast(tr("Mot de passe changé")); }
+  catch (x) { accountFail(x, "mdperr", "mdp"); }
+  finally { $("mdpsave").disabled = false; }
+});
+
 // ---------- langue ----------
 // Textes fixes de index.html : relevés une fois, avant tout rendu, puis traduits à chaque changement de langue.
 const statics = [];
@@ -684,7 +758,7 @@ function setLang(l) {
   for (const b of $("langs").children) b.setAttribute("aria-pressed", String(b.dataset.lang === l));
   for (const f of statics) f();
   applySettings(S); // libellés dépendant des réglages, puis bandeau et historique
-  formTitle(); statusHint(); $("ferr").textContent = ""; $("lerr").textContent = "";
+  formTitle(); statusHint(); whoText(); $("ferr").textContent = ""; $("lerr").textContent = "";
 }
 $("langs").addEventListener("click", e => {
   const b = e.target.closest("button[data-lang]"); if (!b) return;
@@ -695,7 +769,7 @@ $("langs").addEventListener("click", e => {
 (async () => {
   setLang(lang);
   try { applySettings(await api("GET", "/api/settings")); } catch { applySettings(S); }
-  try { const me = await api("GET", "/api/me"); setAuth(!!me.authenticated); } catch { setAuth(false); }
+  try { const r = await api("GET", "/api/me"); setAuth(r.compte); } catch { setAuth(null); }
   await load();
   setInterval(load, 30000);
 })();
