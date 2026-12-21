@@ -160,9 +160,10 @@ test("patchnote : création, index sans contenu, lecture, remplacement, suppress
   assert.equal(entry.markdown, undefined, "l'index ne transporte pas le contenu");
   const one = await call("GET", pn("nimbus-api", "9.9.9"), null, false);
   assert.equal(one.json.markdown, "# Nouveautés\n- a");
-  assert.equal((await call("PUT", pn("nimbus-api", "9.9.9"), { markdown: "v2" })).status, 200);
+  const v2 = await call("PUT", pn("nimbus-api", "9.9.9"), { markdown: "v2", base: created.json.maj });
+  assert.equal(v2.status, 200);
   assert.equal((await call("GET", pn("nimbus-api", "9.9.9"), null, false)).json.markdown, "v2");
-  assert.equal((await call("DELETE", pn("nimbus-api", "9.9.9"))).status, 200);
+  assert.equal((await call("DELETE", pn("nimbus-api", "9.9.9") + "?base=" + v2.json.maj)).status, 200);
   assert.equal((await call("GET", pn("nimbus-api", "9.9.9"), null, false)).status, 404);
 });
 

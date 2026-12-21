@@ -222,6 +222,10 @@ const ADMIN = { identifiant: "admin", nom: "Admin" }, ALICE = { identifiant: "al
 const journal = [
   { date: cur.maj, auteur: ADMIN, action: "retrait", release: old.release, avant: { ...old, statut: "prod" }, apres: old, cause: cur.release },
   { date: cur.maj, auteur: ADMIN, action: "creation", release: cur.release, avant: null, apres: cur },
+  { date: "2026-12-02T10:05:00.000Z", auteur: ADMIN, action: "modification", objet: "liste", id: notifications.listes[1].id, nom: notifications.listes[1].nom, maj: "2026-12-02T09:00:00.000Z",
+    avant: { nom: notifications.listes[1].nom, canaux: { email: 1, webhook: 1 } }, apres: { nom: notifications.listes[1].nom, canaux: { email: 2, webhook: 1 }, ajoutes: 1, retires: 0, libelles: 0 } },
+  { date: "2026-12-03T10:00:00.000Z", auteur: ALICE, action: "creation", objet: "patchnote", id: "nimbus-web\n2.3", nom: "nimbus-web 2.3", maj: "2026-12-03T10:00:00.000Z",
+    avant: null, apres: { caracteres: notes.find(n => n.composant === "nimbus-web").markdown.length } },
   { date: devAvant.maj, auteur: ALICE, action: "creation", release: dev.release, avant: null, apres: devAvant },
   { date: dev.maj, auteur: ALICE, action: "modification", release: dev.release, avant: devAvant, apres: dev },
 ];

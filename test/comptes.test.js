@@ -107,7 +107,8 @@ test("éditeur : envoie aux listes sans voir les adresses", async () => {
 test("désactivation, réactivation et changement de rôle : effet immédiat", async () => {
   const a = await create("temp");
   const c = await session("temp");
-  const put = b => s.call(admin, "PUT", "/api/comptes/" + a.id, { nom: "Temp", role: "editeur", actif: true, ...b });
+  let { maj } = a;
+  const put = async b => { const r = await s.call(admin, "PUT", "/api/comptes/" + a.id, { nom: "Temp", role: "editeur", actif: true, base: maj, ...b }); maj = r.json.maj; return r; };
   await put({ role: "admin" });
   assert.equal((await s.call(c, "GET", "/api/comptes")).status, 200, "la session suit le nouveau rôle");
   await put({ actif: false });
@@ -163,12 +164,69 @@ test("auteur : dans le journal et le message de conflit, jamais dans les donnée
   for (const u of ["/api/releases", "/api/prod", "/api/settings", "/api/patchnotes"]) assert.ok(!/alice|auteur/i.test(JSON.stringify((await s.call(null, "GET", u)).json)), u);
 });
 
+test("conflits : réglages, logo, patchnotes, listes et comptes, avec le nom de l'auteur", async () => {
+  await create("chef", "admin", "Chloé Chef");
+  const c = await session("chef");
+  const refuse = (r, message, actuelle) => { assert.deepEqual([r.status, r.json.conflit, r.json.error], [409, true, message]); if (actuelle) assert.deepEqual(r.json.actuelle, actuelle); };
+
+  const st = (await s.call(null, "GET", "/api/settings")).json;
+  const st2 = (await s.call(c, "PUT", "/api/settings", { ...st, produit: "Nimbus 2", base: st.maj })).json;
+  const m = "Les paramètres ont été modifiés entre-temps par Chloé Chef.";
+  refuse(await s.call(admin, "PUT", "/api/settings", { ...st, couleur: "#112233", base: st.maj }), m, st2);
+  refuse(await s.call(admin, "DELETE", "/api/logo?base=" + (st.maj || "")), m);
+  refuse(await s.call(admin, "PUT", "/api/logo", { data: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0]).toString("base64"), base: st.maj }), m);
+  assert.deepEqual((await s.call(null, "GET", "/api/settings")).json, st2);
+  assert.equal((await s.call(admin, "PUT", "/api/settings", { ...st2, base: st2.maj })).json.maj, st2.maj, "rien à changer : rien n'est écrit");
+
+  const pn = "/api/patchnotes/conflit/1.0";
+  const n = (await s.call(c, "PUT", pn, { markdown: "a" })).json;
+  refuse(await s.call(admin, "PUT", pn, { markdown: "b" }), "Cette patchnote a été modifiée entre-temps par Chloé Chef.", n);
+  refuse(await s.call(admin, "DELETE", pn), "Cette patchnote a été modifiée entre-temps par Chloé Chef.");
+  assert.equal((await s.call(c, "DELETE", pn + "?base=" + n.maj)).status, 200);
+  refuse(await s.call(admin, "PUT", pn, { markdown: "b", base: n.maj }), "Cette patchnote a été supprimée entre-temps par Chloé Chef.");
+
+  const L = "/api/notifications/listes", d = (v, libelle = "") => ({ type: "email", valeur: v, libelle });
+  const l = (await s.call(admin, "POST", L, { nom: "Équipe", destinataires: [d("a@x.example.com"), d("b@x.example.com")] })).json;
+  const l2 = (await s.call(c, "PUT", L + "/" + l.id, { nom: "Équipe", destinataires: [d("a@x.example.com", "Ana"), d("z@x.example.com")], base: l.maj })).json;
+  refuse(await s.call(admin, "PUT", L + "/" + l.id, { nom: "X", destinataires: [], base: l.maj }), "Cette liste a été modifiée entre-temps par Chloé Chef.", l2);
+  refuse(await s.call(admin, "DELETE", L + "/" + l.id + "?base=" + l.maj), "Cette liste a été modifiée entre-temps par Chloé Chef.");
+  assert.equal((await s.call(admin, "DELETE", L + "/" + l.id + "?base=" + l2.maj)).status, 200);
+
+  const a = await create("cible");
+  const put = (qui, b) => s.call(qui, "PUT", "/api/comptes/" + a.id, { nom: "Cible", role: "editeur", actif: true, ...b });
+  const a2 = (await put(c, { nom: "Cible 2", password: MDP + "x", base: a.maj })).json;
+  refuse(await put(admin, { role: "admin", base: a.maj }), "Ce compte a été modifié entre-temps par Chloé Chef.", a2);
+
+  // Journal : résumés sans secret, comptes réservés aux administrateurs, filtre par objet.
+  const j = async (qui, objet) => (await s.call(qui, "GET", "/api/journal?objet=" + objet)).json.entrees;
+  const [r] = await j(admin, "reglages");
+  assert.deepEqual([r.auteur.nom, r.avant, r.apres], ["Chloé Chef", { produit: st.produit }, { produit: "Nimbus 2" }], "seulement les champs changés");
+  assert.deepEqual((await j(admin, "patchnote")).slice(0, 2).map(e => [e.action, e.nom, e.avant, e.apres]), [["suppression", "conflit 1.0", { caracteres: 1 }, null], ["creation", "conflit 1.0", null, { caracteres: 1 }]]);
+  const [, mod] = await j(admin, "liste");
+  assert.deepEqual(mod.apres, { nom: "Équipe", canaux: { email: 2 }, ajoutes: 1, retires: 1, libelles: 1 });
+  const [cpt] = await j(admin, "compte");
+  assert.deepEqual([cpt.nom, cpt.apres], ["cible", { nom: "Cible 2", role: "editeur", actif: true, motDePasse: true }]);
+  assert.ok((await j(admin, "release")).every(e => !e.objet));
+  await create("lecteur");
+  const ed = await session("lecteur");
+  assert.deepEqual(await j(ed, "compte"), []);
+  assert.ok(!(await s.call(ed, "GET", "/api/journal")).json.entrees.some(e => e.objet === "compte"));
+  assert.doesNotMatch(fs.readFileSync(path.join(DIR, "journal.jsonl"), "utf8"), /example\.com|scrypt|mot-de-passe/);
+});
+
+test("modifications simultanées d'une liste et d'un compte : une seule passe", async () => {
+  const l = (await s.call(admin, "POST", "/api/notifications/listes", { nom: "Simultané", destinataires: [] })).json, a = await create("simu");
+  const st = async f => (await Promise.all([1, 2, 3].map(f))).map(r => r.status).sort();
+  assert.deepEqual(await st(i => s.call(admin, "PUT", "/api/notifications/listes/" + l.id, { nom: "S" + i, destinataires: [], base: l.maj })), [200, 409, 409]);
+  assert.deepEqual(await st(i => s.call(admin, "PUT", "/api/comptes/" + a.id, { nom: "S" + i, role: "editeur", actif: true, password: MDP + i, base: a.maj })), [200, 409, 409]);
+});
+
 test("toujours au moins un administrateur actif, puis redémarrage et secours", async () => {
   const d = tmp();
   let x = await start(d), c = (await x.login("admin", "secret")).cookie;
   try {
     const moi = (await x.call(c, "GET", "/api/comptes")).json[0];
-    const put = b => x.call(c, "PUT", "/api/comptes/" + moi.id, { nom: "Admin", role: "admin", actif: true, ...b });
+    const put = b => x.call(c, "PUT", "/api/comptes/" + moi.id, { nom: "Admin", role: "admin", actif: true, base: moi.maj, ...b });
     assert.equal((await put({ role: "editeur" })).status, 409);
     assert.equal((await put({ actif: false })).status, 409);
     const r = await put({ password: "nouveau-mdp-1" });

@@ -131,8 +131,11 @@ async function replaceFile(file, data) {
   await fsp.rename(tmp, file);
 }
 const writeAtomic = (file, data) => enqueue(() => replaceFile(file, data));
-const writeJson = (file, value) => writeAtomic(file, JSON.stringify(value, null, 2));
-// Journal d'abord : si l'ajout échoue, les releases ne sont pas écrites, donc jamais de changement sans trace.
+// Journal d'abord : si l'ajout échoue, les données ne sont pas écrites, donc jamais de changement sans trace.
+function writeJson(file, value) {
+  const data = JSON.stringify(value, null, 2);
+  return enqueue(async () => { await journal.flush(); await replaceFile(file, data); });
+}
 const persist = () => enqueue(async () => { await journal.flush(); await replaceFile(DATA_FILE, JSON.stringify(releases, null, 2)); });
 const persistNotes = () => writeJson(NOTES_FILE, notes);
 const persistSettings = () => writeJson(SETTINGS_FILE, settings);
@@ -362,15 +365,19 @@ async function serveStatic(req, res, pathname) {
   } catch { send(res, 404, { error: tr("Introuvable") }); }
 }
 
-// Conflit d'édition : « base » est le « maj » de la release que la personne avait sous les yeux.
-// Elle est obligatoire pour modifier ou supprimer ; absente, elle signifie « cette release n'existe pas ».
-// Une release sans « maj » (importée à la main) se modifie sans base.
+// Conflit d'édition : « base » est le « maj » de la version que la personne avait sous les yeux (release, patchnote,
+// réglages, liste ou compte). Obligatoire pour modifier ou supprimer ; absente, elle signifie « cet objet n'existe pas ».
+// Un objet sans « maj » (importé à la main, réglages d'amorçage) se modifie sans base.
 const conflict = (actuelle, base) => ((actuelle && actuelle.maj) || null) !== (base || null);
+// Nom de la personne à l'origine de la version actuelle (null : objet supprimé).
+function who(objet, id, actuelle) {
+  const a = journal.lastAuthor(objet, id, actuelle && actuelle.maj);
+  return a ? a.nom : tr("quelqu'un d'autre");
+}
+const replyConflict = (res, actuelle, error) => send(res, 409, { conflit: true, actuelle: actuelle || null, error });
 function sendConflict(res, id, actuelle) {
-  const a = journal.lastAuthor(id, actuelle);
-  const qui = a ? a.nom : tr("quelqu'un d'autre");
-  return send(res, 409, { conflit: true, actuelle: actuelle || null,
-    error: actuelle ? tr("La release {0} a été modifiée entre-temps par {1}.", id, qui) : tr("La release {0} a été supprimée entre-temps par {1}.", id, qui) });
+  const qui = who("release", id, actuelle);
+  return replyConflict(res, actuelle, actuelle ? tr("La release {0} a été modifiée entre-temps par {1}.", id, qui) : tr("La release {0} a été supprimée entre-temps par {1}.", id, qui));
 }
 
 async function handle(req, res) {
@@ -399,20 +406,23 @@ async function handle(req, res) {
   if (p === "/api/prod") return handleProd(req, res);
 
   if (p === "/api/settings") return handleSettings(req, res);
-  if (p === "/api/logo") return handleLogo(req, res);
+  if (p === "/api/logo") return handleLogo(req, res, url.searchParams.get("base"));
 
   if (await comptes.handle(req, res, p)) return;
-  if (await notifications.handle(req, res, p)) return;
+  if (await notifications.handle(req, res, p, url.searchParams.get("base"))) return;
 
   if (p === "/api/patchnotes" && req.method === "GET") return send(res, 200, notes.map(({ composant, version, maj }) => ({ composant, version, maj })));
   const pm = p.match(/^\/api\/patchnotes\/([^/]+)\/([^/]+)$/);
-  if (pm) return handleNote(req, res, pm);
+  if (pm) return handleNote(req, res, pm, url.searchParams.get("base"));
 
   // Réservé aux personnes connectées : le journal garde le contenu supprimé ou corrigé.
   if (p === "/api/journal") {
     if (req.method !== "GET") return send(res, 405, { error: tr("Méthode non autorisée.") });
-    if (!requireUser(req, res)) return;
-    return send(res, 200, await journal.read(url.searchParams.get("release"), MAX_JOURNAL));
+    const u = requireUser(req, res); if (!u) return;
+    const release = url.searchParams.get("release"), objet = url.searchParams.get("objet");
+    // Les changements de comptes ne sont montrés qu'aux administrateurs, comme les comptes eux-mêmes.
+    const garder = e => (e.objet !== "compte" || u.role === "admin") && (!release || (!e.objet && e.release === release)) && (!objet || (e.objet || "release") === objet);
+    return send(res, 200, await journal.read(garder, MAX_JOURNAL));
   }
 
   const m = p.match(/^\/api\/releases\/(.+)$/);
@@ -520,18 +530,27 @@ function handleProd(req, res) {
 }
 
 // Patchnote d'un composant dans une version : GET libre, PUT { markdown } et DELETE protégés.
-async function handleNote(req, res, pm) {
+function noteConflict(res, id, actuelle) {
+  const qui = who("patchnote", id, actuelle);
+  return replyConflict(res, actuelle, actuelle ? tr("Cette patchnote a été modifiée entre-temps par {0}.", qui) : tr("Cette patchnote a été supprimée entre-temps par {0}.", qui));
+}
+async function handleNote(req, res, pm, base) {
   let composant, version;
   try { composant = decodeURIComponent(pm[1]); version = decodeURIComponent(pm[2]); } catch { return send(res, 400, { error: tr("URL invalide.") }); }
   if (!str(composant, 80) || !str(version, 60) || composant !== composant.trim() || version !== version.trim()) return send(res, 400, { error: tr("Composant ou version invalide.") });
-  const idx = notes.findIndex(n => n.composant === composant && n.version === version);
+  const find = () => notes.findIndex(n => n.composant === composant && n.version === version);
+  let idx = find();
+  const cible = { objet: "patchnote", id: composant + "\n" + version, nom: composant + " " + version };
+  const taille = n => n ? { caracteres: n.markdown.length } : null; // le texte n'est pas recopié dans le journal
 
   if (req.method === "GET") return idx < 0 ? send(res, 404, { error: tr("Aucune patchnote pour cette version.") }) : send(res, 200, notes[idx]);
   if (req.method !== "PUT" && req.method !== "DELETE") return send(res, 405, { error: tr("Méthode non autorisée.") });
-  if (!requireUser(req, res)) return;
+  const u = requireUser(req, res); if (!u) return;
 
   if (req.method === "DELETE") {
     if (idx < 0) return send(res, 404, { error: tr("Aucune patchnote pour cette version.") });
+    if (conflict(notes[idx], base)) return noteConflict(res, cible.id, notes[idx]);
+    journal.addObjet(auteur(u), "suppression", cible, null, taille(notes[idx]), null);
     notes.splice(idx, 1);
     await persistNotes();
     return send(res, 200, { ok: true });
@@ -545,36 +564,53 @@ async function handleNote(req, res, pm) {
   if (typeof body.markdown !== "string" || !body.markdown.trim()) return send(res, 400, { error: tr("Patchnote vide.") });
   if (body.markdown.length > MAX_NOTE) return send(res, 413, { error: tr("Patchnote trop volumineuse (200 Ko max).") });
 
+  // Position relue : la liste a pu changer pendant la réception du corps.
+  idx = find();
+  if (conflict(notes[idx], body.base)) return noteConflict(res, cible.id, notes[idx]);
   const rec = { composant, version, markdown: body.markdown, maj: new Date().toISOString() };
+  journal.addObjet(auteur(u), idx >= 0 ? "modification" : "creation", cible, rec.maj, taille(notes[idx]), taille(rec));
   if (idx >= 0) notes[idx] = rec; else notes.push(rec);
   await persistNotes();
   return send(res, idx >= 0 ? 200 : 201, rec);
 }
 
+// Applique de nouveaux réglages. Le journal ne garde que les champs qui changent ; sans changement, rien n'est écrit.
+async function changeSettings(u, value) {
+  const champs = Object.keys(value).filter(k => k !== "maj" && JSON.stringify(value[k]) !== JSON.stringify(settings[k]));
+  if (!champs.length) return;
+  const pick = s => Object.fromEntries(champs.map(k => [k, s[k]]));
+  const maj = new Date().toISOString();
+  journal.addObjet(auteur(u), "modification", REGLAGES, maj, pick(settings), pick(value));
+  settings = { ...value, maj };
+  await persistSettings();
+}
+const REGLAGES = { objet: "reglages", id: "reglages", nom: "" };
+const settingsConflict = res => replyConflict(res, settings, tr("Les paramètres ont été modifiés entre-temps par {0}.", who("reglages", "reglages", settings)));
+
 // Réglages du produit : GET libre (l'interface publique en a besoin), PUT réservé aux administrateurs (JSON).
 async function handleSettings(req, res) {
   if (req.method === "GET") return send(res, 200, settings);
   if (req.method !== "PUT") return send(res, 405, { error: tr("Méthode non autorisée.") });
-  if (!requireUser(req, res, true)) return;
+  const u = requireUser(req, res, true); if (!u) return;
   if (!(req.headers["content-type"] || "").startsWith("application/json")) return send(res, 415, { error: tr("JSON attendu.") });
   let body;
   try { body = await readBody(req, 20 * 1024); }
   catch (e) { return e.message === "too_large" ? send(res, 413, { error: tr("Réglages trop volumineux.") }) : send(res, 400, { error: tr("Corps JSON invalide.") }); }
   const v = validSettings(body);
   if (v.error) return send(res, 400, { error: v.error });
+  if (conflict(settings, body.base)) return settingsConflict(res);
   // Un environnement encore utilisé ne peut pas disparaître : ses releases auraient un statut inconnu.
   for (const e of settings.environnements) {
     if (v.value.environnements.some(x => x.id === e.id)) continue;
     const n = releases.filter(r => r.statut === e.id).length;
     if (n) return send(res, 409, { error: trn(n, "Impossible de supprimer l'environnement « {0} » : {1} release l'utilise encore. Change d'abord son statut ou supprime-la.", "Impossible de supprimer l'environnement « {0} » : {1} releases l'utilisent encore. Change d'abord leur statut ou supprime-les.", e.libelle, n) });
   }
-  settings = { ...v.value, maj: new Date().toISOString() };
-  await persistSettings();
+  await changeSettings(u, v.value);
   return send(res, 200, settings);
 }
 
 // Logo importé : GET libre ; PUT { data: "<base64>" } (PNG, JPEG ou WebP, 200 Ko max) et DELETE réservés aux administrateurs.
-async function handleLogo(req, res) {
+async function handleLogo(req, res, base) {
   if (req.method === "GET" || req.method === "HEAD") {
     let buf;
     try { buf = await fsp.readFile(LOGO_FILE); } catch { return send(res, 404, { error: tr("Aucun logo importé.") }); }
@@ -587,11 +623,12 @@ async function handleLogo(req, res) {
     return res.end(req.method === "HEAD" ? undefined : buf);
   }
   if (req.method !== "PUT" && req.method !== "DELETE") return send(res, 405, { error: tr("Méthode non autorisée.") });
-  if (!requireUser(req, res, true)) return;
+  const u = requireUser(req, res, true); if (!u) return;
 
   if (req.method === "DELETE") {
+    if (conflict(settings, base)) return settingsConflict(res);
     await enqueue(() => fsp.rm(LOGO_FILE, { force: true }));
-    if (settings.logo.startsWith("/api/logo")) { settings = { ...settings, logo: "", maj: new Date().toISOString() }; await persistSettings(); }
+    if (settings.logo.startsWith("/api/logo")) await changeSettings(u, { ...settings, logo: "" });
     return send(res, 200, settings);
   }
 
@@ -604,10 +641,10 @@ async function handleLogo(req, res) {
   const buf = Buffer.from(body.data, "base64");
   if (buf.length > MAX_LOGO) return send(res, 413, { error: tr("Image trop volumineuse (200 Ko max).") });
   if (!imageType(buf)) return send(res, 400, { error: tr("Format refusé : PNG, JPEG ou WebP uniquement (pas de SVG).") });
+  if (conflict(settings, body.base)) return settingsConflict(res);
   await writeAtomic(LOGO_FILE, buf);
   // ?v= : change à chaque import, pour que les navigateurs ne gardent pas l'ancienne image.
-  settings = { ...settings, logo: "/api/logo?v=" + Date.now(), maj: new Date().toISOString() };
-  await persistSettings();
+  await changeSettings(u, { ...settings, logo: "/api/logo?v=" + Date.now() });
   return send(res, 200, settings);
 }
 
@@ -625,7 +662,7 @@ async function handlePassword(req, res, ip) {
   return send(res, 200, { ok: true }, openSession(await comptes.setPassword(u.id, body.nouveau)));
 }
 
-const comptes = createComptes({ dataDir: DATA_DIR, send, readBody, writeJson, getUser, openSession });
+const comptes = createComptes({ dataDir: DATA_DIR, send, readBody, writeJson, getUser, auteur, openSession, journal, conflict, replyConflict, who });
 // Mot de passe administrateur perdu : « node server.js reset-admin », serveur arrêté (voir README, Comptes).
 if (process.argv[2] === "reset-admin") {
   if (!ADMIN_PASSWORD) { console.error("[erreur] ADMIN_PASSWORD non défini."); process.exit(1); }
@@ -635,7 +672,7 @@ if (process.argv[2] === "reset-admin") {
 }
 
 const notifications = createNotificationsApi({
-  dataDir: DATA_DIR, send, readBody, getUser, auteur, writeJson,
+  dataDir: DATA_DIR, send, readBody, getUser, auteur, writeJson, journal, conflict, replyConflict, who,
   getSettings: () => settings, getReleases: () => releases, getNotes: () => notes,
   smtp: SMTP, publicUrl: PUBLIC_URL, allowInsecure: NOTIFY_ALLOW_INSECURE_LOCAL,
 });

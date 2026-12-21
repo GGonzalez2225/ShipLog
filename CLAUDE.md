@@ -88,13 +88,15 @@ Décisions prises (ne pas changer sans demander) :
 
 ## Journal et conflits d'édition
 
-- **Journal** : `data/journal.jsonl`, ajouts seuls, une entrée par ligne `{ date, auteur: { identifiant, nom }, action, release, avant, apres[, cause] }`. Actions : `creation`, `modification`, `retrait` (ancienne prod remplacée, `cause` = release qui la remplace), `suppression`. Pas d'auteur dans les entrées antérieures aux comptes. Releases seulement (pas les patchnotes, réglages ni notifications).
-- `GET /api/journal[?release=…]` : **session exigée** (le journal garde le contenu supprimé ou corrigé), 200 dernières entrées. Aucune route d'écriture.
-- Écriture : `journal.add()` dans la requête, `journal.flush()` dans la file d'écriture, **avant** `releases.json` (`persist`). Si l'ajout échoue, les releases ne sont pas écrites.
+- **Journal** : `data/journal.jsonl`, ajouts seuls, une entrée par ligne `{ date, auteur: { identifiant, nom }, action, release, avant, apres[, cause] }`. Actions : `creation`, `modification`, `retrait` (ancienne prod remplacée, `cause` = release qui la remplace), `suppression`. Pas d'auteur dans les entrées antérieures aux comptes. 
+- **Autres objets** (patchnotes, réglages, listes, comptes) : `{ date, auteur, action, objet, id, nom, maj, avant, apres }`, `objet` = `patchnote`, `reglages`, `liste` ou `compte`. Résumés seulement : jamais d'adresse, d'URL, de mot de passe ni de texte de patchnote. Réglages : les champs changés.
+- `GET /api/journal[?release=…][?objet=…]` : **session exigée**, entrées `compte` réservées aux administrateurs (le journal garde le contenu supprimé ou corrigé), 200 dernières entrées. Aucune route d'écriture.
+- Écriture : `journal.add()` dans la requête, `journal.flush()` dans la file d'écriture, **avant** `releases.json` (`persist`). `writeJson` fait de même pour les autres fichiers. Si l'ajout échoue, les données ne sont pas écrites.
 - Au démarrage, `journal.load()` recrée le fichier : après un `docker cp`, il appartient à root et l'ajout serait refusé.
-- **Conflits** : `base` = `maj` de la release vue par la personne, obligatoire pour modifier (`PUT`, dans le corps) ou supprimer (`DELETE ?base=`). Différente de la version actuelle : `409` avec `{ conflit: true, actuelle }`, et le nom de la personne dans le message (`journal.lastAuthor`). Le retrait d'une ancienne prod change son `maj`, pour qu'un formulaire resté ouvert ne la remette pas en prod.
+- **Conflits** (releases, patchnotes, réglages, logo, listes, comptes) : `base` = `maj` de la version vue par la personne, obligatoire pour modifier (`PUT`, dans le corps) ou supprimer (`DELETE ?base=`). Différente de la version actuelle : `409` avec `{ conflit: true, actuelle }`, et le nom de la personne dans le message (`journal.lastAuthor`). Le retrait d'une ancienne prod change son `maj`, pour qu'un formulaire resté ouvert ne la remette pas en prod.
 - Interface : la saisie est gardée, les différences sont affichées, un second clic sur Enregistrer remplace la version actuelle (`conflictText`, `editBase` dans `public/app.js`).
-- Code : `lib/journal.js`, `conflict` / `sendConflict` dans `server.js`. Tests : `test/journal.test.js`.
+- Contrôler `conflict` après la lecture du corps, puis modifier sans `await` entre les deux.
+- Code : `lib/journal.js`, `conflict` / `replyConflict` / `who` dans `server.js`. Tests : `test/journal.test.js`, `test/comptes.test.js`. Dans les tests, `withBase` ajoute la `base` aux réglages.
 
 ## Langues (français, anglais)
 
@@ -185,12 +187,12 @@ Doc complète : `docs/prod-api.md` (`docs/fr/prod-api.md`). Décisions prises (n
 - Décembre 2026 : journal des modifications et détection des conflits d'édition.
 - Décembre 2026 : interface et notifications en français et en anglais.
 - Décembre 2026 : comptes nominatifs, rôles éditeur et administrateur, auteur dans le journal.
+- Décembre 2026 : conflits d'édition et journal étendus aux patchnotes, réglages, listes et comptes.
 
 ## Pistes d'évolution (non faites)
 
 - SSO.
 - Jetons d'API pour créer les releases depuis une CI.
-- Conflits d'édition sur les réglages, les patchnotes et les listes de notification (aujourd'hui, la dernière écriture gagne).
 - Export/import JSON depuis l'interface, et export du manifeste en fichier YAML.
 - Compatibilité entre composants (matrice) et lien vers les tags Git / images Docker de chaque composant.
 - Passer à SQLite si le volume ou la concurrence augmente.

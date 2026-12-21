@@ -23,7 +23,7 @@ Tout est paramétrable : nom du produit, composants, environnements, couleur, lo
 - **Numéro de release suggéré** d'après un gabarit réglable (`2026.12.2`, `2026.12.3-dev`). Aucun format n'est imposé.
 - **API JSON publique** de la release en prod, pour les dashboards (Grafana, ThingsBoard…).
 - **Notifications** à la mise en prod : e-mail, webhook, Teams, Slack. Toujours confirmées avant l'envoi.
-- **Journal des modifications** : chaque changement d'une release est enregistré, avec son auteur et son contenu avant et après.
+- **Journal des modifications** : chaque changement est enregistré, avec son auteur.
 - **Comptes nominatifs** avec deux rôles : éditeur et administrateur.
 - **Conflits d'édition détectés** : deux personnes ne peuvent pas écraser leurs changements sans le savoir.
 - Interface en **français et en anglais**.
@@ -168,11 +168,15 @@ Détails, création des webhooks Teams et Slack, formats, dépannage : [docs/fr/
 
 ## Journal des modifications
 
-Une fois connecté, cliquer sur **Journal** dans le formulaire pour voir tous les changements faits sur les releases. Le bouton **Journal** d'une release montre seulement les siens.
+Une fois connecté, cliquer sur **Journal** dans le formulaire pour voir tous les changements faits dans ShipLog. Le bouton **Journal** d'une release montre seulement les siens.
 
-ShipLog enregistre les créations, les modifications, les suppressions et le retrait d'une release prod remplacée par une autre, avec la personne qui a fait le changement. Les entrées antérieures aux comptes n'ont pas d'auteur. Le journal garde tout le contenu d'une release supprimée. La fenêtre montre les 200 dernières entrées ; le fichier les garde toutes.
+ShipLog enregistre les créations, les modifications, les suppressions et le retrait d'une release prod remplacée par une autre, avec la personne qui a fait le changement. Les entrées antérieures aux comptes n'ont pas d'auteur. Le journal garde tout le contenu d'une release supprimée.
 
-Si quelqu'un change une release pendant que vous la modifiez, ShipLog refuse l'enregistrement et montre ce qui a changé et qui l'a changé. Votre saisie est conservée. Vous pouvez alors remplacer la version actuelle ou la recharger.
+Il enregistre aussi les changements des patchnotes, des paramètres, des listes de destinataires et des comptes. Ces entrées sont des résumés : elles ne contiennent jamais d'adresse, d'URL de webhook ni de mot de passe, et le texte des patchnotes n'est pas recopié. Seuls les administrateurs voient les changements de comptes.
+
+La fenêtre montre les 200 dernières entrées ; le fichier les garde toutes.
+
+Si quelqu'un change une release, une patchnote, les paramètres, une liste de destinataires ou un compte pendant que vous le modifiez, ShipLog refuse l'enregistrement et dit qui l'a changé. Votre saisie est conservée. Vous pouvez alors remplacer la version actuelle ou repartir d'elle.
 
 ## API de la prod
 
