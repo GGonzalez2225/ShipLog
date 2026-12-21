@@ -54,7 +54,7 @@ test("mauvais mot de passe refusé", async () => {
 });
 
 test("connexion puis création, doublon refusé, suppression", async () => {
-  const login = await call("POST", "/api/login", { password: "secret-test" }, false);
+  const login = await call("POST", "/api/login", { identifiant: "admin", password: "secret-test" }, false);
   assert.equal(login.status, 200);
   cookie = login.headers.get("set-cookie").split(";")[0];
 
@@ -141,22 +141,6 @@ test("sans TRUST_PROXY, X-Forwarded-For est ignoré (non falsifiable)", async ()
     for (let i = 0; i < 5; i++) await badLogin(s.base, "1.1.1." + i);
     assert.equal(await badLogin(s.base, "8.8.8.8"), 429);
   } finally { s.stop(); }
-});
-
-// ---------- changer ADMIN_PASSWORD invalide les sessions existantes ----------
-test("changer le mot de passe déconnecte tout le monde ; un simple redémarrage non", async () => {
-  const me = async (base, c) => (await (await fetch(base + "/api/me", { headers: { Cookie: c } })).json()).authenticated;
-  const a = await startServer({ ADMIN_PASSWORD: "ancien" });
-  let c;
-  try {
-    const login = await fetch(a.base + "/api/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password: "ancien" }) });
-    c = login.headers.get("set-cookie").split(";")[0];
-    assert.equal(await me(a.base, c), true);
-  } finally { a.stop(); }
-  const same = await startServer({ ADMIN_PASSWORD: "ancien" });
-  try { assert.equal(await me(same.base, c), true, "même mot de passe : la session reste valable"); } finally { same.stop(); }
-  const changed = await startServer({ ADMIN_PASSWORD: "nouveau" });
-  try { assert.equal(await me(changed.base, c), false, "mot de passe changé : la session est invalidée"); } finally { changed.stop(); }
 });
 
 // ---------- patchnotes : une par composant et version ----------

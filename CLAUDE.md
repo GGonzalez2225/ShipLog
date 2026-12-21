@@ -72,7 +72,7 @@ Décisions prises (ne pas changer sans demander) :
 
 Doc complète : `docs/notifications.md` (`docs/fr/notifications.md`). Résumé :
 
-- Listes nommées de destinataires (`email`, `webhook`, `teams`, `slack`), gérées dans la fenêtre **Notifications** (connecté). Stockage `data/notifications.json` : `{ listes: [{ id, nom, destinataires: [{ type, valeur, libelle }], maj }], historique: [{ date, release, version, listes, succes, echecs }] }` (200 derniers envois).
+- Listes nommées de destinataires (`email`, `webhook`, `teams`, `slack`), gérées dans la fenêtre **Notifications** (connecté). Stockage `data/notifications.json` : `{ listes: [{ id, nom, destinataires: [{ type, valeur, libelle }], maj }], historique: [{ date, release, version, listes, succes, echecs, auteur }] }` (200 derniers envois).
 - Envoi **toujours confirmé** : fenêtre **Notifier** (`<dialog id="snd">`) avec cases à cocher, aperçu (texte, ou HTML dans une `iframe sandbox`), confirmation en deux clics, résultat par destinataire. Ouverte après `promote()` et après `save()` d'une release passée en prod (fonction `offerNotify`, seulement s'il existe une liste), et par le bouton **Notifier…** de la release en prod. Seule la release au statut `prod` peut être notifiée.
 - Tout `/api/notifications/*` exige une session (même la lecture : adresses de clients et URL de webhook secrètes) ; POST/PUT exigent du JSON. Un seul envoi à la fois (409), 500 destinataires distincts max, 200 par liste, 50 listes.
 - Code : `lib/smtp.js` (client SMTP natif : STARTTLS/TLS, AUTH PLAIN/LOGIN, MIME UTF-8 quoted-printable, RFC 2047, dot-stuffing), `lib/notify.js` (validation, contenu, charges utiles Teams/Slack/générique, `postJson`, `deliver`), `lib/notifications-api.js` (routes, stockage). `server.js` ne fait que brancher (`notifications.handle` avant les patchnotes).
@@ -88,11 +88,11 @@ Décisions prises (ne pas changer sans demander) :
 
 ## Journal et conflits d'édition
 
-- **Journal** : `data/journal.jsonl`, ajouts seuls, une entrée par ligne `{ date, action, release, avant, apres[, cause] }`. Actions : `creation`, `modification`, `retrait` (ancienne prod remplacée, `cause` = release qui la remplace), `suppression`. Releases seulement (pas les patchnotes, réglages ni notifications).
+- **Journal** : `data/journal.jsonl`, ajouts seuls, une entrée par ligne `{ date, auteur: { identifiant, nom }, action, release, avant, apres[, cause] }`. Actions : `creation`, `modification`, `retrait` (ancienne prod remplacée, `cause` = release qui la remplace), `suppression`. Pas d'auteur dans les entrées antérieures aux comptes. Releases seulement (pas les patchnotes, réglages ni notifications).
 - `GET /api/journal[?release=…]` : **session exigée** (le journal garde le contenu supprimé ou corrigé), 200 dernières entrées. Aucune route d'écriture.
 - Écriture : `journal.add()` dans la requête, `journal.flush()` dans la file d'écriture, **avant** `releases.json` (`persist`). Si l'ajout échoue, les releases ne sont pas écrites.
 - Au démarrage, `journal.load()` recrée le fichier : après un `docker cp`, il appartient à root et l'ajout serait refusé.
-- **Conflits** : `base` = `maj` de la release vue par la personne, obligatoire pour modifier (`PUT`, dans le corps) ou supprimer (`DELETE ?base=`). Différente de la version actuelle : `409` avec `{ conflit: true, actuelle }`. Le retrait d'une ancienne prod change son `maj`, pour qu'un formulaire resté ouvert ne la remette pas en prod.
+- **Conflits** : `base` = `maj` de la release vue par la personne, obligatoire pour modifier (`PUT`, dans le corps) ou supprimer (`DELETE ?base=`). Différente de la version actuelle : `409` avec `{ conflit: true, actuelle }`, et le nom de la personne dans le message (`journal.lastAuthor`). Le retrait d'une ancienne prod change son `maj`, pour qu'un formulaire resté ouvert ne la remette pas en prod.
 - Interface : la saisie est gardée, les différences sont affichées, un second clic sur Enregistrer remplace la version actuelle (`conflictText`, `editBase` dans `public/app.js`).
 - Code : `lib/journal.js`, `conflict` / `sendConflict` dans `server.js`. Tests : `test/journal.test.js`.
 
@@ -111,11 +111,11 @@ Décisions prises (ne pas changer sans demander) :
 - `public/index.html` + `public/app.js` : interface en HTML/CSS/JS natif, sans framework ni build. Le JS est dans un fichier séparé pour permettre une CSP stricte (`script-src 'self'`).
 - Stockage : un fichier `releases.json` (tableau d'objets), écrit de façon atomique (fichier `.tmp` puis `rename`) et sérialisée (file de promesses). Suffisant pour quelques centaines de releases et une petite équipe.
 - `seed/` : données initiales copiées au premier démarrage si le fichier manque dans `DATA_DIR` : `settings.json` (exemple Nimbus) et `releases.json` (vide). Le dossier se change avec `SEED_DIR`.
-- `lib/` : notifications et journal (voir plus haut). Copié dans l'image Docker (`Dockerfile`).
+- `lib/` : comptes, notifications et journal (voir plus haut). Copié dans l'image Docker (`Dockerfile`).
 - Documentation bilingue : `README.md` (anglais) et `README.fr.md` (français) ; `docs/` en anglais et `docs/fr/` en français, mêmes noms de fichiers (`configuration.md`, `prod-api.md`, `notifications.md`), lien de bascule de langue en tête de chaque page. Captures dans `docs/images/`. Les hints de l'interface pointent vers la doc de la langue affichée.
 - Images du README : `docs/images/promo-en.png` et `promo-fr.png` (logo, nom, tagline et capture de la démo), générées depuis `docs/images/promo-src/promo.html` (commande en tête du fichier). Les régénérer quand l'interface change visiblement, après avoir refait `docs/images/interface-en.png` et `interface-fr.png` avec la démo dans chaque langue. Favicon et icônes : `public/favicon.ico`, `icon-192.png`, `icon-512.png`, `apple-touch-icon.png` (pictogramme seul, sans le nom).
-- `scripts/demo.js` (`npm run demo`, `--lang en` pour des données en anglais) : génère des données fictives (produit fictif **Nimbus**, environnement personnalisé `recette`) dans `demo-data/` (ignoré par Git et Docker) et lance l'app sur le port 3001, mot de passe `demo`. Refuse d'écrire dans le dossier des vraies données. Contient aussi deux listes de notification fictives (adresses `example.com`). Mettre à jour ces données quand le format d'une release, d'une patchnote, des réglages ou des notifications change.
-- `test/api.test.js` : tests d'API avec `node:test` (lance le serveur sur un port aléatoire et un dossier temporaire) ; `test/settings.test.js` : réglages (amorçage, migration, validations, environnements, logo, CSP) ; `test/prod-api.test.js` : API publique de la prod (réponse, CORS, OPTIONS, ETag/304) ; `test/markdown.test.js` : rendu Markdown ; `test/smtp.test.js` : client SMTP contre un faux serveur (`test/helpers/fake-smtp.js`, certificat autosigné de test dans `test/fixtures/`) ; `test/notify.test.js` : validation, contenu, charges utiles webhook/Teams/Slack contre un faux serveur HTTP ; `test/notifications.test.js` : API de bout en bout. Lancer `npm test` après toute modification.
+- `scripts/demo.js` (`npm run demo`, `--lang en` pour des données en anglais) : génère des données fictives (produit fictif **Nimbus**, environnement personnalisé `recette`) dans `demo-data/` (ignoré par Git et Docker) et lance l'app sur le port 3001, comptes `admin` et `alice` (éditeur), mot de passe `demo`. Refuse d'écrire dans le dossier des vraies données. Contient aussi deux listes de notification fictives (adresses `example.com`). Mettre à jour ces données quand le format d'une release, d'une patchnote, des réglages ou des notifications change.
+- `test/api.test.js` : tests d'API avec `node:test` (lance le serveur sur un port aléatoire et un dossier temporaire) ; `test/settings.test.js` : réglages (amorçage, migration, validations, environnements, logo, CSP) ; `test/prod-api.test.js` : API publique de la prod (réponse, CORS, OPTIONS, ETag/304) ; `test/markdown.test.js` : rendu Markdown ; `test/smtp.test.js` : client SMTP contre un faux serveur (`test/helpers/fake-smtp.js`, certificat autosigné de test dans `test/fixtures/`) ; `test/notify.test.js` : validation, contenu, charges utiles webhook/Teams/Slack contre un faux serveur HTTP ; `test/notifications.test.js` : API de bout en bout ; `test/comptes.test.js` : comptes, rôles, sessions, auteur. Un nouveau fichier de test s'ajoute à la main au script `test` de `package.json`. Lancer `npm test` après toute modification.
 
 ### API publique de la prod
 
@@ -146,11 +146,14 @@ Doc complète : `docs/prod-api.md` (`docs/fr/prod-api.md`). Décisions prises (n
 
 ### Authentification
 
-- Lecture libre, écriture (PUT/DELETE) protégée.
-- Un mot de passe unique (`ADMIN_PASSWORD`), comparé en temps constant.
-- Session : cookie `shiplog_session` HttpOnly, SameSite=Strict, contenant `payload.signatureHMAC` (signé avec une clé dérivée de `SESSION_SECRET` et `ADMIN_PASSWORD` : changer le mot de passe invalide toutes les sessions), expiration `SESSION_HOURS`. La déconnexion ne révoque pas le jeton côté serveur (choix assumé : outil interne, cookie HttpOnly).
+- Lecture libre, écriture réservée aux **comptes** (`lib/comptes.js`, `data/comptes.json`). Deux rôles (décision prise) : `editeur` (releases, patchnotes, journal, envoi des notifications) et `admin` (en plus : réglages, logo, listes de destinataires, test d'envoi, comptes).
+- Compte : `{ id, identifiant, nom, role, actif, hash, serie, maj }`. Mot de passe haché avec `scrypt` (paramètres dans l'empreinte), 10 à 200 caractères. Identifiant stable. Un compte se désactive, il ne se supprime pas. Toujours au moins un administrateur actif (`409` sinon).
+- `ADMIN_PASSWORD` crée le compte `admin` au premier démarrage (pas de `comptes.json`), puis ne sert plus. Secours, serveur arrêté : `node server.js reset-admin`.
+- Session : cookie `shiplog_session` HttpOnly, SameSite=Strict, `payload.signatureHMAC` (clé dérivée de `SESSION_SECRET`), payload `{ id, serie, exp }`, expiration `SESSION_HOURS`. Le compte est relu à chaque requête (`getUser`, `requireUser(req, res, admin)`) : désactivation et rôle ont un effet immédiat. `serie` change avec le mot de passe et à la désactivation : les sessions ouvertes sont coupées. La déconnexion ne révoque pas le jeton côté serveur (choix assumé).
+- Les noms et identifiants ne sortent jamais d'une route lisible sans session (`/api/releases`, `/api/prod`…). L'auteur est dans le journal et l'historique des envois, pas dans la release.
+- Éditeur : `GET /api/notifications` sans adresse ni libellé, adresses e-mail masquées dans les résultats d'envoi.
 - Protection CSRF : SameSite=Strict + Content-Type JSON exigé sur PUT et POST (notifications).
-- Anti brute force : 5 échecs par IP sur 15 minutes, en mémoire. Avec `TRUST_PROXY=true` (un seul reverse proxy de confiance), l'IP retenue est la dernière entrée de `X-Forwarded-For` (`clientIp` dans `server.js`).
+- Anti brute force, en mémoire, sur 15 minutes : 5 échecs par IP et identifiant, 20 par IP. L'essai est compté avant la vérification (`tryPassword`), car `scrypt` est asynchrone. Avec `TRUST_PROXY=true` (un seul reverse proxy de confiance), l'IP retenue est la dernière entrée de `X-Forwarded-For` (`clientIp` dans `server.js`).
 
 ## Déploiement Docker
 
@@ -160,7 +163,7 @@ Doc complète : `docs/prod-api.md` (`docs/fr/prod-api.md`). Décisions prises (n
 - Publier une version (`.github/workflows/release.yml`) : mettre à jour la version dans `package.json`, `docker-compose.yml` et les deux README, merger, puis pousser le tag `vX.Y.Z` depuis `main`. Le workflow refuse un tag différent de `package.json`, publie l'image et crée la release GitHub.
 - Actions GitHub épinglées par SHA, version en commentaire.
 - Licence MIT (`LICENSE`).
-- Fichiers de données : `releases.json`, `patchnotes.json`, `settings.json`, `notifications.json`, `journal.jsonl`, `logo`.
+- Fichiers de données : `releases.json`, `patchnotes.json`, `settings.json`, `notifications.json`, `comptes.json`, `journal.jsonl`, `logo`.
 
 ## Conventions de travail
 
@@ -181,10 +184,12 @@ Doc complète : `docs/prod-api.md` (`docs/fr/prod-api.md`). Décisions prises (n
 - Décembre 2026 : renommage en ShipLog, documentation simplifiée et bilingue (anglais / français).
 - Décembre 2026 : journal des modifications et détection des conflits d'édition.
 - Décembre 2026 : interface et notifications en français et en anglais.
+- Décembre 2026 : comptes nominatifs, rôles éditeur et administrateur, auteur dans le journal.
 
 ## Pistes d'évolution (non faites)
 
-- Comptes nominatifs (traçabilité de qui a saisi quoi) au lieu d'un mot de passe partagé, ou SSO.
+- SSO.
+- Jetons d'API pour créer les releases depuis une CI.
 - Conflits d'édition sur les réglages, les patchnotes et les listes de notification (aujourd'hui, la dernière écriture gagne).
 - Export/import JSON depuis l'interface, et export du manifeste en fichier YAML.
 - Compatibilité entre composants (matrice) et lien vers les tags Git / images Docker de chaque composant.

@@ -23,7 +23,8 @@ Tout est paramétrable : nom du produit, composants, environnements, couleur, lo
 - **Numéro de release suggéré** d'après un gabarit réglable (`2026.12.2`, `2026.12.3-dev`). Aucun format n'est imposé.
 - **API JSON publique** de la release en prod, pour les dashboards (Grafana, ThingsBoard…).
 - **Notifications** à la mise en prod : e-mail, webhook, Teams, Slack. Toujours confirmées avant l'envoi.
-- **Journal des modifications** : chaque changement d'une release est enregistré, avec son contenu avant et après.
+- **Journal des modifications** : chaque changement d'une release est enregistré, avec son auteur et son contenu avant et après.
+- **Comptes nominatifs** avec deux rôles : éditeur et administrateur.
 - **Conflits d'édition détectés** : deux personnes ne peuvent pas écraser leurs changements sans le savoir.
 - Interface en **français et en anglais**.
 - **Zéro dépendance npm**, CSP stricte, sessions signées, protection contre le brute force.
@@ -48,7 +49,7 @@ cp .env.example .env        # renseigner ADMIN_PASSWORD et SESSION_SECRET
 docker compose up -d --build
 ```
 
-Ouvrir http://localhost:8080. Le port se change avec `HOST_PORT` dans `.env`.
+Ouvrir http://localhost:8080 et se connecter avec l'identifiant `admin` et le mot de passe `ADMIN_PASSWORD`. Le port se change avec `HOST_PORT` dans `.env`.
 
 Générer un `SESSION_SECRET` :
 
@@ -75,7 +76,7 @@ ADMIN_PASSWORD=mon-mot-de-passe node server.js                # Linux / macOS
 $env:ADMIN_PASSWORD="mon-mot-de-passe"; node server.js        # PowerShell
 ```
 
-L'application écoute sur http://localhost:3000.
+L'application écoute sur http://localhost:3000. L'identifiant est `admin`.
 
 ### Démo
 
@@ -83,7 +84,7 @@ L'application écoute sur http://localhost:3000.
 npm run demo
 ```
 
-Lance ShipLog sur http://localhost:3001 avec des données fictives (produit Nimbus, environnement personnalisé `recette`, releases, patchnotes, listes de notification). Mot de passe : `demo`. Les données sont régénérées à chaque lancement dans `demo-data/`. Les vraies données (`data/`) ne sont jamais touchées.
+Lance ShipLog sur http://localhost:3001 avec des données fictives (produit Nimbus, environnement personnalisé `recette`, releases, patchnotes, listes de notification). Comptes : `admin` (administrateur) et `alice` (éditeur), mot de passe `demo`. Les données sont régénérées à chaque lancement dans `demo-data/`. Les vraies données (`data/`) ne sont jamais touchées.
 
 Options : `node scripts/demo.js --no-start` (génère seulement), `--out <dossier>`, `--port <port>`, `--lang en` (données en anglais). La variable `DEMO_PASSWORD` change le mot de passe.
 
@@ -93,7 +94,7 @@ Options : `node scripts/demo.js --no-start` (génère seulement), `--out <dossie
 
 | Variable | Rôle | Défaut |
 | --- | --- | --- |
-| `ADMIN_PASSWORD` | Mot de passe de saisie. Vide : lecture seule. | obligatoire avec Compose |
+| `ADMIN_PASSWORD` | Crée le compte `admin` au premier démarrage, puis ne sert plus (voir [Comptes](#comptes)). Sans lui ni aucun compte : lecture seule. | obligatoire avec Compose |
 | `SESSION_SECRET` | Clé de signature des sessions | aléatoire à chaque démarrage |
 | `SESSION_HOURS` | Durée d'une session, en heures | `12` |
 | `COOKIE_SECURE` | `true` si le site est servi en HTTPS | `false` |
@@ -126,6 +127,32 @@ L'interface existe en français et en anglais. Elle suit la langue du navigateur
 
 La langue des notifications ne dépend pas de l'interface, car elles peuvent partir chez des clients. Elle se choisit dans **Paramètres**, **Langue des messages envoyés**. Par défaut : français.
 
+## Comptes
+
+Toute personne qui peut joindre ShipLog peut le consulter. Il faut un compte pour modifier.
+
+| | Éditeur | Administrateur |
+| --- | --- | --- |
+| Releases, patchnotes, journal | oui | oui |
+| Envoi des notifications | oui, sans voir les adresses complètes | oui |
+| Paramètres, listes de destinataires, comptes | non | oui |
+
+Au premier démarrage, ShipLog crée le compte `admin` avec le mot de passe `ADMIN_PASSWORD`. Changer cette variable ensuite n'a aucun effet.
+
+1. Se connecter avec `admin` et cliquer sur **Comptes**.
+2. Créer un compte par personne, avec un mot de passe d'au moins 10 caractères.
+3. Chaque personne peut ensuite cliquer sur **Changer mon mot de passe**.
+
+Quand une personne quitte l'équipe, décocher **Compte actif**. Son accès s'arrête immédiatement. Un compte ne se supprime pas : dans le journal, un identifiant désigne toujours la même personne.
+
+Si plus aucun administrateur ne peut se connecter, réinitialiser le compte `admin` avec la valeur actuelle de `ADMIN_PASSWORD` :
+
+```bash
+docker compose stop
+docker compose run --rm shiplog node server.js reset-admin
+docker compose up -d
+```
+
 ## Notifications
 
 Quand une release passe en prod, ShipLog propose de prévenir des listes de destinataires.
@@ -143,9 +170,9 @@ Détails, création des webhooks Teams et Slack, formats, dépannage : [docs/fr/
 
 Une fois connecté, cliquer sur **Journal** dans le formulaire pour voir tous les changements faits sur les releases. Le bouton **Journal** d'une release montre seulement les siens.
 
-ShipLog enregistre les créations, les modifications, les suppressions et le retrait d'une release prod remplacée par une autre. Le journal garde tout le contenu d'une release supprimée. La fenêtre montre les 200 dernières entrées ; le fichier les garde toutes.
+ShipLog enregistre les créations, les modifications, les suppressions et le retrait d'une release prod remplacée par une autre, avec la personne qui a fait le changement. Les entrées antérieures aux comptes n'ont pas d'auteur. Le journal garde tout le contenu d'une release supprimée. La fenêtre montre les 200 dernières entrées ; le fichier les garde toutes.
 
-Si quelqu'un change une release pendant que vous la modifiez, ShipLog refuse l'enregistrement et montre ce qui a changé. Votre saisie est conservée. Vous pouvez alors remplacer la version actuelle ou la recharger.
+Si quelqu'un change une release pendant que vous la modifiez, ShipLog refuse l'enregistrement et montre ce qui a changé et qui l'a changé. Votre saisie est conservée. Vous pouvez alors remplacer la version actuelle ou la recharger.
 
 ## API de la prod
 
@@ -166,6 +193,7 @@ Les données sont des fichiers JSON dans `DATA_DIR`, dans le volume Docker `ship
 | `releases.json` | Releases |
 | `patchnotes.json` | Patchnotes |
 | `settings.json` | Paramètres du produit |
+| `comptes.json` | Comptes. Les mots de passe sont hachés (scrypt), jamais stockés en clair. |
 | `notifications.json` | Listes de destinataires et historique des envois. Contient des adresses de clients et des URL secrètes : à protéger. |
 | `journal.jsonl` | Journal des modifications, un objet JSON par ligne. Garde le contenu des releases supprimées. |
 | `logo` | Logo importé, s'il y en a un |
@@ -191,9 +219,9 @@ docker compose restart
 
 À lire avant d'exposer le service.
 
-- **HTTPS obligatoire hors réseau local.** Sans HTTPS, le mot de passe circule en clair. Placer le service derrière un reverse proxy (Traefik, Nginx, Caddy, load balancer cloud) et mettre `COOKIE_SECURE=true`.
-- **Un seul mot de passe partagé.** Le journal enregistre ce qui a changé et quand, pas qui l'a fait. Changer le mot de passe quand une personne quitte l'équipe : après redémarrage, toutes les sessions ouvertes sont invalidées.
-- **Protection contre le brute force.** 5 échecs de connexion depuis une IP bloquent cette IP 15 minutes. Derrière un proxy, toutes les requêtes semblent venir du proxy : mettre `TRUST_PROXY=true`. Ne pas l'activer si le port du service est aussi joignable sans passer par le proxy : n'importe qui pourrait choisir son IP avec `X-Forwarded-For`.
+- **HTTPS obligatoire hors réseau local.** Sans HTTPS, les mots de passe circulent en clair. Placer le service derrière un reverse proxy (Traefik, Nginx, Caddy, load balancer cloud) et mettre `COOKIE_SECURE=true`.
+- **Un compte par personne.** Ne pas partager un compte, sinon le journal perd son intérêt. Désactiver un compte ou changer son mot de passe coupe immédiatement ses sessions ouvertes. Les noms des auteurs ne sont visibles qu'une fois connecté.
+- **Protection contre le brute force.** 5 échecs de connexion à un compte depuis une IP bloquent cette IP pour ce compte pendant 15 minutes. 20 échecs depuis une IP, tous comptes confondus, la bloquent complètement. Derrière un proxy, toutes les requêtes semblent venir du proxy : mettre `TRUST_PROXY=true`. Ne pas l'activer si le port du service est aussi joignable sans passer par le proxy : n'importe qui pourrait choisir son IP avec `X-Forwarded-For`.
 
 ## API
 
@@ -210,7 +238,7 @@ L'interface web utilise d'autres routes `/api/` en interne (releases, connexion,
 
 ```
 server.js          Serveur HTTP Node.js (API et fichiers statiques)
-lib/               Journal, et notifications (client SMTP, webhooks, routes)
+lib/               Comptes, journal, et notifications (client SMTP, webhooks, routes)
 public/            Interface en HTML, CSS et JavaScript natifs
 seed/              Réglages et releases initiaux, copiés au premier démarrage
 docs/              Documentation détaillée (anglais ; français dans docs/fr/)

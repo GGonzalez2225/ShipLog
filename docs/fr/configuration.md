@@ -6,7 +6,7 @@ Le nom du produit, ses composants, ses environnements, son apparence et la numé
 
 ## Modifier les paramètres
 
-1. Se connecter (mot de passe `ADMIN_PASSWORD`).
+1. Se connecter avec un compte administrateur.
 2. Dans le formulaire de saisie, cliquer **Paramètres**.
 3. Modifier, puis cliquer **Enregistrer les paramètres**.
 
@@ -140,16 +140,16 @@ Pour démarrer avec votre propre produit, au choix :
 | Méthode | Route | Auth | Rôle |
 | --- | --- | --- | --- |
 | GET | `/api/settings` | non | Réglages courants |
-| PUT | `/api/settings` | oui, JSON | Remplace tous les réglages. `400` si invalide, `409` si un environnement utilisé disparaît, `413` au-delà de 20 Ko. |
+| PUT | `/api/settings` | administrateur, JSON | Remplace tous les réglages. `400` si invalide, `409` si un environnement utilisé disparaît, `413` au-delà de 20 Ko. |
 | GET | `/api/logo` | non | Image importée (`404` s'il n'y en a pas) |
-| PUT | `/api/logo` | oui, JSON | `{ "data": "<base64>" }` : PNG, JPEG ou WebP, 200 Ko au plus. Renvoie les réglages. |
-| DELETE | `/api/logo` | oui | Supprime l'image. Renvoie les réglages. |
+| PUT | `/api/logo` | administrateur, JSON | `{ "data": "<base64>" }` : PNG, JPEG ou WebP, 200 Ko au plus. Renvoie les réglages. |
+| DELETE | `/api/logo` | administrateur | Supprime l'image. Renvoie les réglages. |
 
 L'image est servie avec son type exact, `X-Content-Type-Options: nosniff` et une CSP `default-src 'none'; sandbox`.
 
 ```bash
 curl -s http://localhost:8080/api/settings
-curl -s -c cj -H "Content-Type: application/json" -d '{"password":"…"}' http://localhost:8080/api/login
+curl -s -c cj -H "Content-Type: application/json" -d '{"identifiant":"admin","password":"…"}' http://localhost:8080/api/login
 curl -s -b cj -X PUT -H "Content-Type: application/json" -d @settings.json http://localhost:8080/api/settings
 ```
 

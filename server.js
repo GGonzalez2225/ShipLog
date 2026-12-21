@@ -1,6 +1,6 @@
 "use strict";
 // ShipLog : suivi des releases d'un produit, serveur sans dépendance (Node.js >= 20).
-// Lecture libre, écriture protégée par mot de passe (cookie de session signé).
+// Lecture libre, écriture réservée aux comptes (lib/comptes.js, cookie de session signé).
 // Le produit (nom, composants, environnements, apparence, numérotation) se règle dans
 // data/settings.json, modifiable depuis la page Paramètres (voir docs/configuration.md).
 
@@ -13,6 +13,7 @@ const { createNotificationsApi } = require("./lib/notifications-api.js");
 const { withLang, tr, trn } = require("./lib/lang.js");
 const { LANGS } = require("./public/i18n.js");
 const { createJournal } = require("./lib/journal.js");
+const { createComptes, passwordProblem } = require("./lib/comptes.js");
 const { smtpConfigFromEnv } = require("./lib/smtp.js");
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -28,6 +29,7 @@ const SEED_DIR = path.resolve(process.env.SEED_DIR || path.join(__dirname, "seed
 const SEED_FILE = path.join(SEED_DIR, "releases.json");
 const SETTINGS_SEED = path.join(SEED_DIR, "settings.json");
 const PUBLIC_DIR = path.join(__dirname, "public");
+// Sert une seule fois : crée le compte « admin » au premier démarrage (ou avec « node server.js reset-admin »).
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || "";
 const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString("hex");
 const SESSION_HOURS = Number(process.env.SESSION_HOURS) || 12;
@@ -68,7 +70,6 @@ const DEFAULT_SETTINGS = Object.freeze({
 // Environnements obligatoires : la logique (saisie par défaut en dev, une seule prod, « Mettre en prod ») en dépend.
 const ENV_REQUIS = ["dev", "prod"];
 
-if (!ADMIN_PASSWORD) console.warn("[warn] ADMIN_PASSWORD non défini : la saisie est désactivée (lecture seule).");
 if (NOTIFY_ALLOW_INSECURE_LOCAL) console.warn("[warn] NOTIFY_ALLOW_INSECURE_LOCAL actif : webhooks http:// et locaux autorisés (tests uniquement).");
 if (!process.env.SESSION_SECRET) console.warn("[warn] SESSION_SECRET non défini : les sessions seront perdues à chaque redémarrage.");
 
@@ -138,22 +139,21 @@ const persistSettings = () => writeJson(SETTINGS_FILE, settings);
 
 // ---------- sessions ----------
 const b64 = s => Buffer.from(s).toString("base64url");
-// Clé de signature dérivée du secret ET du mot de passe : changer ADMIN_PASSWORD (puis redémarrer)
-// invalide toutes les sessions en cours, par exemple quand une personne quitte l'équipe.
-const SIGNING_KEY = crypto.createHmac("sha256", SESSION_SECRET).update("session:" + ADMIN_PASSWORD).digest();
+const SIGNING_KEY = crypto.createHmac("sha256", SESSION_SECRET).update("session:comptes").digest();
 const sign = s => crypto.createHmac("sha256", SIGNING_KEY).update(s).digest("base64url");
 
-function makeToken() {
-  const payload = b64(JSON.stringify({ exp: Date.now() + SESSION_HOURS * 3600e3 }));
+function makeToken(compte) {
+  const payload = b64(JSON.stringify({ id: compte.id, serie: compte.serie, exp: Date.now() + SESSION_HOURS * 3600e3 }));
   return payload + "." + sign(payload);
 }
-function validToken(tok) {
-  if (!tok || !tok.includes(".")) return false;
+// Compte de la session, ou null. Il est relu à chaque requête : désactivation et changement de rôle sont immédiats.
+function tokenUser(tok) {
+  if (!tok || !tok.includes(".")) return null;
   const [payload, sig] = tok.split(".");
   // Comparaison sur les octets : à longueur de chaîne égale, des caractères multi-octets feraient lever timingSafeEqual.
   const a = Buffer.from(sig), b = Buffer.from(sign(payload));
-  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return false;
-  try { return JSON.parse(Buffer.from(payload, "base64url").toString()).exp > Date.now(); } catch { return false; }
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  try { const t = JSON.parse(Buffer.from(payload, "base64url").toString()); return t.exp > Date.now() ? comptes.session(t.id, t.serie) : null; } catch { return null; }
 }
 function cookies(req) {
   const out = {};
@@ -163,14 +163,20 @@ function cookies(req) {
   }
   return out;
 }
-const isAuthed = req => validToken(cookies(req)[COOKIE]);
+const getUser = req => tokenUser(cookies(req)[COOKIE]);
+// Renvoie le compte connecté, ou null après avoir répondu 401 (pas de session) ou 403 (rôle insuffisant).
+function requireUser(req, res, admin = false) {
+  const u = getUser(req);
+  if (!u) { send(res, 401, { error: tr("Connexion requise.") }); return null; }
+  if (admin && u.role !== "admin") { send(res, 403, { error: tr("Action réservée aux administrateurs.") }); return null; }
+  return u;
+}
+const openSession = compte => ({ "Set-Cookie": sessionCookie(makeToken(compte), SESSION_HOURS * 3600) });
+const profil = u => ({ identifiant: u.identifiant, nom: u.nom, role: u.role });
+// Auteur d'un changement, tel qu'enregistré dans le journal et l'historique des envois.
+const auteur = u => ({ identifiant: u.identifiant, nom: u.nom });
 function sessionCookie(value, maxAge) {
   return `${COOKIE}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${COOKIE_SECURE ? "; Secure" : ""}`;
-}
-function passwordOk(given) {
-  const a = crypto.createHash("sha256").update(String(given || "")).digest();
-  const b = crypto.createHash("sha256").update(ADMIN_PASSWORD).digest();
-  return ADMIN_PASSWORD.length > 0 && crypto.timingSafeEqual(a, b);
 }
 
 // IP du client. Derrière un proxy, la connexion vient du proxy : on prend alors la DERNIÈRE entrée
@@ -182,13 +188,24 @@ function clientIp(req) {
   return xff.length ? xff[xff.length - 1] : direct;
 }
 
-// Limite : 5 échecs de connexion par IP sur 15 minutes.
+// Limite sur 15 minutes : 5 échecs par IP et identifiant, 20 par IP tous identifiants confondus.
 const failures = new Map();
-function tooManyFailures(ip) {
-  const f = failures.get(ip);
+function tooManyFailures(k, max) {
+  const f = failures.get(k);
   if (!f) return false;
-  if (Date.now() - f.since > 15 * 60e3) { failures.delete(ip); return false; }
-  return f.count >= 5;
+  if (Date.now() - f.since > 15 * 60e3) { failures.delete(k); return false; }
+  return f.count >= max;
+}
+// Vérifie un mot de passe : null (refusé), "limite" ou le compte. L'essai est compté AVANT la vérification,
+// sinon des requêtes simultanées passeraient toutes avant le premier échec enregistré.
+async function tryPassword(ip, identifiant, mdp) {
+  const k = ip + "\n" + String(identifiant || "").trim().toLowerCase().slice(0, 40);
+  if (tooManyFailures(k, 5) || tooManyFailures(ip, 20)) return "limite";
+  addFailure(k); addFailure(ip);
+  const compte = await comptes.login(identifiant, mdp);
+  // Réussite : seul son propre compteur est effacé, pour qu'un compte valide n'aide pas à en deviner un autre.
+  if (compte) { failures.delete(k); const f = failures.get(ip); if (f) f.count--; }
+  return compte;
 }
 function addFailure(ip) {
   // Purge des entrées expirées pour que la table ne grossisse pas indéfiniment.
@@ -350,8 +367,10 @@ async function serveStatic(req, res, pathname) {
 // Une release sans « maj » (importée à la main) se modifie sans base.
 const conflict = (actuelle, base) => ((actuelle && actuelle.maj) || null) !== (base || null);
 function sendConflict(res, id, actuelle) {
+  const a = journal.lastAuthor(id, actuelle);
+  const qui = a ? a.nom : tr("quelqu'un d'autre");
   return send(res, 409, { conflit: true, actuelle: actuelle || null,
-    error: actuelle ? tr("La release {0} a été modifiée entre-temps par quelqu'un d'autre.", id) : tr("La release {0} a été supprimée entre-temps par quelqu'un d'autre.", id) });
+    error: actuelle ? tr("La release {0} a été modifiée entre-temps par {1}.", id, qui) : tr("La release {0} a été supprimée entre-temps par {1}.", id, qui) });
 }
 
 async function handle(req, res) {
@@ -360,16 +379,20 @@ async function handle(req, res) {
   const ip = clientIp(req);
 
   if (p === "/api/health") return send(res, 200, { ok: true });
-  if (p === "/api/me" && req.method === "GET") return send(res, 200, { authenticated: isAuthed(req), writable: ADMIN_PASSWORD.length > 0 });
+  if (p === "/api/me" && req.method === "GET") {
+    const u = getUser(req);
+    return send(res, 200, { authenticated: !!u, writable: comptes.count() > 0, compte: u ? profil(u) : null });
+  }
+  if (p === "/api/me/password") return handlePassword(req, res, ip);
   if (p === "/api/releases" && req.method === "GET") return send(res, 200, releases);
 
   if (p === "/api/login" && req.method === "POST") {
-    if (!ADMIN_PASSWORD) return send(res, 503, { error: tr("Saisie désactivée : ADMIN_PASSWORD n'est pas configuré.") });
-    if (tooManyFailures(ip)) return send(res, 429, { error: tr("Trop de tentatives. Réessaie dans 15 minutes.") });
-    const body = await readBody(req).catch(() => ({}));
-    if (!passwordOk(body.password)) { addFailure(ip); return send(res, 401, { error: tr("Mot de passe incorrect.") }); }
-    failures.delete(ip);
-    return send(res, 200, { ok: true }, { "Set-Cookie": sessionCookie(makeToken(), SESSION_HOURS * 3600) });
+    if (!comptes.count()) return send(res, 503, { error: tr("Saisie désactivée : ADMIN_PASSWORD n'est pas configuré.") });
+    const body = (await readBody(req).catch(() => null)) || {};
+    const u = await tryPassword(ip, body.identifiant, body.password);
+    if (u === "limite") return send(res, 429, { error: tr("Trop de tentatives. Réessaie dans 15 minutes.") });
+    if (!u) return send(res, 401, { error: tr("Identifiant ou mot de passe incorrect.") });
+    return send(res, 200, { ok: true, compte: profil(u) }, openSession(u));
   }
   if (p === "/api/logout" && req.method === "POST") return send(res, 200, { ok: true }, { "Set-Cookie": sessionCookie("", 0) });
 
@@ -378,6 +401,7 @@ async function handle(req, res) {
   if (p === "/api/settings") return handleSettings(req, res);
   if (p === "/api/logo") return handleLogo(req, res);
 
+  if (await comptes.handle(req, res, p)) return;
   if (await notifications.handle(req, res, p)) return;
 
   if (p === "/api/patchnotes" && req.method === "GET") return send(res, 200, notes.map(({ composant, version, maj }) => ({ composant, version, maj })));
@@ -387,13 +411,13 @@ async function handle(req, res) {
   // Réservé aux personnes connectées : le journal garde le contenu supprimé ou corrigé.
   if (p === "/api/journal") {
     if (req.method !== "GET") return send(res, 405, { error: tr("Méthode non autorisée.") });
-    if (!isAuthed(req)) return send(res, 401, { error: tr("Connexion requise.") });
+    if (!requireUser(req, res)) return;
     return send(res, 200, await journal.read(url.searchParams.get("release"), MAX_JOURNAL));
   }
 
   const m = p.match(/^\/api\/releases\/(.+)$/);
   if (m && (req.method === "PUT" || req.method === "DELETE")) {
-    if (!isAuthed(req)) return send(res, 401, { error: tr("Connexion requise.") });
+    const u = requireUser(req, res); if (!u) return;
     if (req.method === "PUT" && !(req.headers["content-type"] || "").startsWith("application/json")) return send(res, 415, { error: tr("JSON attendu.") });
     let id;
     try { id = decodeURIComponent(m[1]); } catch { return send(res, 400, { error: tr("URL invalide.") }); }
@@ -402,7 +426,7 @@ async function handle(req, res) {
     if (req.method === "DELETE") {
       if (idx < 0) return send(res, 404, { error: tr("Release introuvable.") });
       if (conflict(releases[idx], url.searchParams.get("base"))) return sendConflict(res, id, releases[idx]);
-      journal.add("suppression", releases[idx], null);
+      journal.add(auteur(u), "suppression", releases[idx], null);
       releases.splice(idx, 1);
       await persist();
       return send(res, 200, { ok: true });
@@ -427,9 +451,9 @@ async function handle(req, res) {
     if (rec.statut === "prod") releases.forEach((r, i) => {
       if (r.statut !== "prod" || r.release === rec.release) return;
       releases[i] = { ...r, statut: RETIREE, maj: rec.maj };
-      journal.add("retrait", r, releases[i], rec.release);
+      journal.add(auteur(u), "retrait", r, releases[i], rec.release);
     });
-    journal.add(idx >= 0 ? "modification" : "creation", releases[idx] || null, rec);
+    journal.add(auteur(u), idx >= 0 ? "modification" : "creation", releases[idx] || null, rec);
     if (idx >= 0) releases[idx] = rec; else releases.push(rec);
     await persist();
     return send(res, idx >= 0 ? 200 : 201, rec);
@@ -504,7 +528,7 @@ async function handleNote(req, res, pm) {
 
   if (req.method === "GET") return idx < 0 ? send(res, 404, { error: tr("Aucune patchnote pour cette version.") }) : send(res, 200, notes[idx]);
   if (req.method !== "PUT" && req.method !== "DELETE") return send(res, 405, { error: tr("Méthode non autorisée.") });
-  if (!isAuthed(req)) return send(res, 401, { error: tr("Connexion requise.") });
+  if (!requireUser(req, res)) return;
 
   if (req.method === "DELETE") {
     if (idx < 0) return send(res, 404, { error: tr("Aucune patchnote pour cette version.") });
@@ -527,11 +551,11 @@ async function handleNote(req, res, pm) {
   return send(res, idx >= 0 ? 200 : 201, rec);
 }
 
-// Réglages du produit : GET libre (l'interface publique en a besoin), PUT protégé (session + JSON).
+// Réglages du produit : GET libre (l'interface publique en a besoin), PUT réservé aux administrateurs (JSON).
 async function handleSettings(req, res) {
   if (req.method === "GET") return send(res, 200, settings);
   if (req.method !== "PUT") return send(res, 405, { error: tr("Méthode non autorisée.") });
-  if (!isAuthed(req)) return send(res, 401, { error: tr("Connexion requise.") });
+  if (!requireUser(req, res, true)) return;
   if (!(req.headers["content-type"] || "").startsWith("application/json")) return send(res, 415, { error: tr("JSON attendu.") });
   let body;
   try { body = await readBody(req, 20 * 1024); }
@@ -549,7 +573,7 @@ async function handleSettings(req, res) {
   return send(res, 200, settings);
 }
 
-// Logo importé : GET libre ; PUT { data: "<base64>" } (PNG, JPEG ou WebP, 200 Ko max) et DELETE protégés.
+// Logo importé : GET libre ; PUT { data: "<base64>" } (PNG, JPEG ou WebP, 200 Ko max) et DELETE réservés aux administrateurs.
 async function handleLogo(req, res) {
   if (req.method === "GET" || req.method === "HEAD") {
     let buf;
@@ -563,7 +587,7 @@ async function handleLogo(req, res) {
     return res.end(req.method === "HEAD" ? undefined : buf);
   }
   if (req.method !== "PUT" && req.method !== "DELETE") return send(res, 405, { error: tr("Méthode non autorisée.") });
-  if (!isAuthed(req)) return send(res, 401, { error: tr("Connexion requise.") });
+  if (!requireUser(req, res, true)) return;
 
   if (req.method === "DELETE") {
     await enqueue(() => fsp.rm(LOGO_FILE, { force: true }));
@@ -587,13 +611,38 @@ async function handleLogo(req, res) {
   return send(res, 200, settings);
 }
 
+// Changer son propre mot de passe. Les autres sessions du compte sont coupées, celle-ci est renouvelée.
+async function handlePassword(req, res, ip) {
+  if (req.method !== "PUT") return send(res, 405, { error: tr("Méthode non autorisée.") });
+  const u = requireUser(req, res); if (!u) return;
+  if (!(req.headers["content-type"] || "").startsWith("application/json")) return send(res, 415, { error: tr("JSON attendu.") });
+  const body = (await readBody(req, 8192).catch(() => null)) || {};
+  const pb = passwordProblem(body.nouveau);
+  if (pb) return send(res, 400, { error: pb });
+  const ok = await tryPassword(ip, u.identifiant, body.actuel);
+  if (ok === "limite") return send(res, 429, { error: tr("Trop de tentatives. Réessaie dans 15 minutes.") });
+  if (!ok) return send(res, 400, { error: tr("Mot de passe actuel incorrect.") });
+  return send(res, 200, { ok: true }, openSession(await comptes.setPassword(u.id, body.nouveau)));
+}
+
+const comptes = createComptes({ dataDir: DATA_DIR, send, readBody, writeJson, getUser, openSession });
+// Mot de passe administrateur perdu : « node server.js reset-admin », serveur arrêté (voir README, Comptes).
+if (process.argv[2] === "reset-admin") {
+  if (!ADMIN_PASSWORD) { console.error("[erreur] ADMIN_PASSWORD non défini."); process.exit(1); }
+  comptes.resetAdmin(ADMIN_PASSWORD);
+  console.log("[info] Compte « admin » réinitialisé avec le mot de passe ADMIN_PASSWORD.");
+  process.exit(0);
+}
+
 const notifications = createNotificationsApi({
-  dataDir: DATA_DIR, send, readBody, isAuthed, writeJson,
+  dataDir: DATA_DIR, send, readBody, getUser, auteur, writeJson,
   getSettings: () => settings, getReleases: () => releases, getNotes: () => notes,
   smtp: SMTP, publicUrl: PUBLIC_URL, allowInsecure: NOTIFY_ALLOW_INSECURE_LOCAL,
 });
 
 loadStore();
+comptes.load(ADMIN_PASSWORD);
+if (!comptes.count()) console.warn("[warn] ADMIN_PASSWORD non défini et aucun compte : la saisie est désactivée (lecture seule).");
 journal.load();
 notifications.load();
 for (const r of releases) if (![...envIds(), RETIREE].includes(r.statut)) console.warn(`[warn] Release ${r.release} : statut « ${r.statut} » absent des environnements configurés.`);

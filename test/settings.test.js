@@ -32,7 +32,7 @@ async function startServer(env = {}, dir = tmpDir()) {
     return { status: res.status, headers: res.headers, json, text };
   }
   async function login() {
-    const r = await call("POST", "/api/login", { password: "secret-test" }, false);
+    const r = await call("POST", "/api/login", { identifiant: "admin", password: "secret-test" }, false);
     cookie = r.headers.get("set-cookie").split(";")[0];
   }
   const exited = new Promise(r => p.on("exit", r));
