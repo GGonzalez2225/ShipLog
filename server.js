@@ -25,10 +25,8 @@ const SETTINGS_FILE = path.join(DATA_DIR, "settings.json");
 const LOGO_FILE = path.join(DATA_DIR, "logo"); // image importée (PNG, JPEG ou WebP), type détecté à la lecture
 const MAX_NOTE = 200 * 1024; // caractères Markdown par patchnote
 const MAX_LOGO = 200 * 1024; // octets
-// Dossier d'amorçage : copié dans DATA_DIR au premier démarrage (fichier par fichier, s'il manque).
+// Dossier d'amorçage, voir amorcer().
 const SEED_DIR = path.resolve(process.env.SEED_DIR || path.join(__dirname, "seed"));
-const SEED_FILE = path.join(SEED_DIR, "releases.json");
-const SETTINGS_SEED = path.join(SEED_DIR, "settings.json");
 const PUBLIC_DIR = path.join(__dirname, "public");
 // Sert une seule fois : crée le compte « admin » au premier démarrage (ou avec « node server.js reset-admin »).
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || "";
@@ -86,14 +84,17 @@ const MAX_JOURNAL = 200; // entrées renvoyées par GET /api/journal
 
 const envIds = () => settings.environnements.map(e => e.id);
 
+// Premier démarrage : un fichier absent de DATA_DIR est copié depuis SEED_DIR, ou créé avec la valeur par défaut.
+function amorcer(file, defaut) {
+  if (fs.existsSync(file)) return;
+  const seed = path.join(SEED_DIR, path.basename(file));
+  fs.writeFileSync(file, fs.existsSync(seed) ? fs.readFileSync(seed) : JSON.stringify(defaut, null, 2));
+  console.log("[info] Fichier créé :", file);
+}
 function loadStore() {
   fs.mkdirSync(DATA_DIR, { recursive: true });
   loadSettings();
-  if (!fs.existsSync(DATA_FILE)) {
-    const seed = fs.existsSync(SEED_FILE) ? fs.readFileSync(SEED_FILE, "utf8") : "[]";
-    fs.writeFileSync(DATA_FILE, seed);
-    console.log("[info] Fichier de données créé :", DATA_FILE);
-  }
+  amorcer(DATA_FILE, []);
   const parsed = JSON.parse(fs.readFileSync(DATA_FILE, "utf8"));
   releases = Array.isArray(parsed) ? parsed : [];
   if (fs.existsSync(NOTES_FILE)) {
@@ -102,13 +103,8 @@ function loadStore() {
   }
 }
 
-// Migration douce : une instance sans settings.json reçoit seed/settings.json (ou les réglages par défaut).
 function loadSettings() {
-  if (!fs.existsSync(SETTINGS_FILE)) {
-    const seed = fs.existsSync(SETTINGS_SEED) ? fs.readFileSync(SETTINGS_SEED, "utf8") : JSON.stringify(DEFAULT_SETTINGS, null, 2);
-    fs.writeFileSync(SETTINGS_FILE, seed);
-    console.log("[info] Fichier de réglages créé :", SETTINGS_FILE);
-  }
+  amorcer(SETTINGS_FILE, DEFAULT_SETTINGS);
   let parsed;
   try { parsed = JSON.parse(fs.readFileSync(SETTINGS_FILE, "utf8")); } catch { parsed = null; }
   const v = validSettings(parsed);
