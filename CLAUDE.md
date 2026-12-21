@@ -64,9 +64,9 @@ Décisions prises (ne pas changer sans demander) :
 - Identifiant d'environnement **stable** (lecture seule dans l'UI une fois créé) ; seul le libellé se renomme. Suppression d'un environnement encore utilisé par une release : `409` côté serveur (et contrôle anticipé dans l'UI).
 - Aucun contrôle de format sur les numéros saisis : le gabarit ne sert qu'à la suggestion.
 - Logo importé : PNG/JPEG/WebP détectés par signature (octets), 200 Ko, stocké dans `data/logo`, servi avec son type, `nosniff` et CSP `default-src 'none'; sandbox`. **SVG refusé**. Pour un logo https, la CSP `img-src` n'ajoute que **son origine** (`securityHeaders()`).
-- Le serveur injecte le nom du produit dans `<title>` et la couleur dans `<style id="theme">` (`renderIndex`) : le titre de `public/index.html` doit rester exactement `<title>Releases</title>`. Le texte sur la couleur principale (`--on`) est blanc ou ardoise selon le contraste (`onColor`, même calcul côté client).
+- Le serveur injecte le nom du produit dans `<title>` et la couleur dans `<style id="theme">` (`renderIndex`) : le titre de `public/index.html` doit rester exactement `<title>Releases</title>`. Le texte sur la couleur principale (`--on`) est blanc ou ardoise selon le contraste (`onColor`).
 - Clé YAML de la version : `version_<produit en minuscules sans accents>` (Nimbus → `version_nimbus`).
-- Réutiliser côté serveur : variable `settings`, `envIds()`, `envLabel(id)`, `settings.produit`, constante `RETIREE`. Côté client : `S`, `envLabel`, `applySettings`.
+- Réutiliser côté serveur : variable `settings`, `envIds()`, `settings.produit`, constante `RETIREE`. Côté client : `S`, `envLabel`, `applySettings`. Des deux côtés : `public/commun.js`.
 
 ## Notifications de mise en prod
 
@@ -111,6 +111,8 @@ Décisions prises (ne pas changer sans demander) :
 
 - `server.js` : serveur HTTP Node.js **sans aucune dépendance npm** (choix volontaire : pas de `node_modules`, pas de lockfile, surface d'attaque minimale). Sert l'API et les fichiers statiques.
 - `public/index.html` + `public/app.js` : interface en HTML/CSS/JS natif, sans framework ni build. Le JS est dans un fichier séparé pour permettre une CSP stricte (`script-src 'self'`).
+- `public/commun.js` : constantes et fonctions identiques dans le navigateur (`window.COMMUN`) et côté serveur (`RETIREE`, `esc`, `byRecent`, `onColor`, `maskUrl`…). Ne pas les recopier ailleurs.
+- Côté serveur, lire un corps JSON avec `readJson` : elle répond elle-même `415` ou `400` et renvoie alors `null`.
 - Stockage : un fichier `releases.json` (tableau d'objets), écrit de façon atomique (fichier `.tmp` puis `rename`) et sérialisée (file de promesses). Suffisant pour quelques centaines de releases et une petite équipe.
 - `seed/` : données initiales copiées au premier démarrage si le fichier manque dans `DATA_DIR` : `settings.json` (exemple Nimbus) et `releases.json` (vide). Le dossier se change avec `SEED_DIR`.
 - `lib/` : comptes, notifications et journal (voir plus haut). Copié dans l'image Docker (`Dockerfile`).

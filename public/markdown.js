@@ -6,7 +6,7 @@
 // blocs de code ```, séparateurs, **gras**, *italique*, `code`, [liens](https://…).
 // Partagé navigateur (window.md) / Node (tests).
 (function (root) {
-  const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const { esc } = root.COMMUN || require("./commun.js");
 
   function inline(s) {
     let t = esc(s);

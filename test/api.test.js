@@ -185,3 +185,11 @@ test("patchnote : validation (vide, trop grosse, JSON exigé)", async () => {
   const res = await fetch(BASE + pn("nimbus-api", "1"), { method: "PUT", headers: { Cookie: cookie, "Content-Type": "text/plain" }, body: "x" });
   assert.equal(res.status, 415);
 });
+
+test("corps JSON illisible ou sans objet : réponse 400, jamais d'attente", async () => {
+  const routes = [["PUT", "/api/releases/x"], ["PUT", "/api/patchnotes/a/1"], ["PUT", "/api/settings"], ["PUT", "/api/logo"], ["PUT", "/api/me/password"], ["POST", "/api/comptes"], ["POST", "/api/notifications/listes"]];
+  await Promise.all(routes.flatMap(([method, url]) => ["null", "0", "{oops"].map(async body => {
+    const res = await fetch(BASE + url, { method, body, headers: { "Content-Type": "application/json", Cookie: cookie }, signal: AbortSignal.timeout(5000) });
+    assert.equal(res.status, 400, method + " " + url + " " + body);
+  })));
+});
