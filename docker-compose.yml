@@ -2,7 +2,7 @@
 services:
   shiplog:
     build: .
-    image: shiplog:1.0.0
+    image: shiplog:1.1.0
     ports:
       - "${HOST_PORT:-8080}:3000"
     environment:

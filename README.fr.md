@@ -63,7 +63,7 @@ Chaque version est publiée sur GitHub Container Registry, pour `amd64` et `arm6
 ```bash
 docker run -d --name shiplog --restart unless-stopped \
   -p 8080:3000 --env-file .env -v shiplog-data:/app/data \
-  ghcr.io/ggonzalez2225/shiplog:1.0.0
+  ghcr.io/ggonzalez2225/shiplog:1.1.0
 ```
 
 ### Sans Docker

@@ -1,6 +1,6 @@
 {
   "name": "shiplog",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "ShipLog: know exactly what's running in production. Tracks product versions, releases and component versions.",
   "license": "MIT",
   "private": true,
