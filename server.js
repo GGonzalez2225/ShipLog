@@ -12,6 +12,7 @@ const crypto = require("node:crypto");
 const { createNotificationsApi } = require("./lib/notifications-api.js");
 const { withLang, tr, trn } = require("./lib/lang.js");
 const { LANGS } = require("./public/i18n.js");
+const { RETIREE, CTRL, esc, byRecent, onColor } = require("./public/commun.js");
 const { createJournal } = require("./lib/journal.js");
 const { createComptes, passwordProblem } = require("./lib/comptes.js");
 const { smtpConfigFromEnv } = require("./lib/smtp.js");
@@ -38,8 +39,6 @@ const COOKIE_SECURE = envBool("COOKIE_SECURE");
 // true seulement derrière UN reverse proxy de confiance, seul point d'entrée du service.
 const TRUST_PROXY = envBool("TRUST_PROXY");
 const COOKIE = "shiplog_session";
-// Statut spécial (ancienne prod), hors liste des environnements configurés.
-const RETIREE = "retirée";
 // Notifications de mise en prod (docs/notifications.md) : SMTP et URL publique viennent de l'environnement.
 const PUBLIC_URL = publicUrl(process.env.PUBLIC_URL);
 // RÉSERVÉ AUX TESTS : autorise les webhooks en http:// et vers 127.0.0.1 / localhost. Jamais en production.
@@ -191,12 +190,12 @@ function clientIp(req) {
 }
 
 // Limite sur 15 minutes : 5 échecs par IP et identifiant, 20 par IP tous identifiants confondus.
-const failures = new Map();
+const FENETRE = 15 * 60e3;
+const failures = new Map(); // clé → { count, since }
+const perime = f => Date.now() - f.since > FENETRE;
 function tooManyFailures(k, max) {
   const f = failures.get(k);
-  if (!f) return false;
-  if (Date.now() - f.since > 15 * 60e3) { failures.delete(k); return false; }
-  return f.count >= max;
+  return !!f && !perime(f) && f.count >= max;
 }
 // Vérifie un mot de passe : null (refusé), "limite" ou le compte. L'essai est compté AVANT la vérification,
 // sinon des requêtes simultanées passeraient toutes avant le premier échec enregistré.
@@ -209,11 +208,11 @@ async function tryPassword(ip, identifiant, mdp) {
   if (compte) { failures.delete(k); const f = failures.get(ip); if (f) f.count--; }
   return compte;
 }
-function addFailure(ip) {
+function addFailure(cle) {
   // Purge des entrées expirées pour que la table ne grossisse pas indéfiniment.
-  if (failures.size > 10000) for (const [k, f] of failures) if (Date.now() - f.since > 15 * 60e3) failures.delete(k);
-  const f = failures.get(ip);
-  if (!f || Date.now() - f.since > 15 * 60e3) failures.set(ip, { count: 1, since: Date.now() });
+  if (failures.size > 10000) for (const [k, f] of failures) if (perime(f)) failures.delete(k);
+  const f = failures.get(cle);
+  if (!f || perime(f)) failures.set(cle, { count: 1, since: Date.now() });
   else f.count++;
 }
 
@@ -237,7 +236,6 @@ function validRelease(b) {
 }
 
 // ---------- validation des réglages ----------
-const CTRL = /[\u0000-\u001f\u007f]/;
 const ENV_ID = /^[a-z][a-z0-9-]{0,29}$/;      // slug stable, sert aussi de classe CSS
 const SUFFIXE = /^[A-Za-z0-9._+-]{0,20}$/;
 const COULEUR = /^#[0-9a-fA-F]{6}$/;          // forme stricte : aucune injection CSS possible
@@ -307,14 +305,6 @@ function imageType(buf) {
   if (buf.length > 12 && buf.toString("latin1", 0, 4) === "RIFF" && buf.toString("latin1", 8, 12) === "WEBP") return "image/webp";
   return null;
 }
-// Couleur du texte posé sur la couleur principale : blanc ou ardoise, selon le meilleur contraste (WCAG).
-function onColor(hex) {
-  const lin = c => { c /= 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
-  const [r, g, b] = [1, 3, 5].map(i => lin(parseInt(hex.slice(i, i + 2), 16)));
-  const L = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-  return 1.05 / (L + 0.05) >= (L + 0.05) / 0.0737 ? "#ffffff" : "#1d2b3a";
-}
-const escHtml = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
 // ---------- HTTP ----------
 function send(res, status, body, headers = {}) {
@@ -322,6 +312,7 @@ function send(res, status, body, headers = {}) {
   res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", ...headers });
   res.end(json);
 }
+// Corps JSON de la requête ({} s'il est vide). Trop gros : la connexion est coupée, le client ne reçoit pas de réponse.
 function readBody(req, max = 100 * 1024) {
   return new Promise((resolve, reject) => {
     let size = 0; const chunks = [];
@@ -331,12 +322,15 @@ function readBody(req, max = 100 * 1024) {
   });
 }
 
-// Vérifie Content-Type JSON et lit le corps (renvoie null après avoir répondu 415, 413 ou 400).
-async function readJson(req, res, max = 100 * 1024, tooLarge = tr("Corps trop volumineux.")) {
+// Lit un corps JSON (objet ou tableau). Renvoie null après avoir répondu 415 (autre type) ou 400 (illisible, ou simple valeur comme null).
+async function readJson(req, res, max) {
   if (!(req.headers["content-type"] || "").startsWith("application/json")) { send(res, 415, { error: tr("JSON attendu.") }); return null; }
-  try { return await readBody(req, max); }
-  catch (e) { send(res, e.message === "too_large" ? 413 : 400, { error: e.message === "too_large" ? tooLarge : tr("Corps JSON invalide.") }); return null; }
+  const body = await readBody(req, max).catch(() => null);
+  if (body && typeof body === "object") return body;
+  send(res, 400, { error: tr("Corps JSON invalide.") });
+  return null;
 }
+
 // img-src : en plus du site, seule l'origine du logo configuré (URL https) est autorisée, pas tout https.
 function securityHeaders() {
   let img = "'self' data:";
@@ -352,7 +346,7 @@ function securityHeaders() {
 // Valeurs sûres : nom échappé, couleur validée (#rrggbb). Remplacements par fonction : « $ » n'est pas interprété.
 function renderIndex(html) {
   return html
-    .replace("<title>Releases</title>", () => "<title>Releases " + escHtml(settings.produit) + "</title>")
+    .replace("<title>Releases</title>", () => "<title>Releases " + esc(settings.produit) + "</title>")
     .replace("</head>", () => `<style id="theme">:root{--blue:${settings.couleur};--on:${onColor(settings.couleur)}}</style>\n</head>`);
 }
 const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon", ".webmanifest": "application/manifest+json" };
@@ -389,6 +383,7 @@ async function handle(req, res) {
   const url = new URL(req.url, "http://localhost");
   const p = url.pathname;
   const ip = clientIp(req);
+  const base = url.searchParams.get("base"); // version vue par la personne, pour les suppressions (voir conflict)
 
   if (p === "/api/health") return send(res, 200, { ok: true });
   if (p === "/api/me" && req.method === "GET") {
@@ -411,70 +406,79 @@ async function handle(req, res) {
   if (p === "/api/prod") return handleProd(req, res);
 
   if (p === "/api/settings") return handleSettings(req, res);
-  if (p === "/api/logo") return handleLogo(req, res, url.searchParams.get("base"));
+  if (p === "/api/logo") return handleLogo(req, res, base);
 
   if (await comptes.handle(req, res, p)) return;
-  if (await notifications.handle(req, res, p, url.searchParams.get("base"))) return;
+  if (await notifications.handle(req, res, p, base)) return;
 
   if (p === "/api/patchnotes" && req.method === "GET") return send(res, 200, notes.map(({ composant, version, maj }) => ({ composant, version, maj })));
   const pm = p.match(/^\/api\/patchnotes\/([^/]+)\/([^/]+)$/);
-  if (pm) return handleNote(req, res, pm, url.searchParams.get("base"));
+  if (pm) return handleNote(req, res, pm, base);
 
-  // Réservé aux personnes connectées : le journal garde le contenu supprimé ou corrigé.
-  if (p === "/api/journal") {
-    if (req.method !== "GET") return send(res, 405, { error: tr("Méthode non autorisée.") });
-    const u = requireUser(req, res); if (!u) return;
-    const release = url.searchParams.get("release"), objet = url.searchParams.get("objet");
-    // Les changements de comptes ne sont montrés qu'aux administrateurs, comme les comptes eux-mêmes.
-    const garder = e => (e.objet !== "compte" || u.role === "admin") && (!release || (!e.objet && e.release === release)) && (!objet || (e.objet || "release") === objet);
-    return send(res, 200, await journal.read(garder, MAX_JOURNAL));
-  }
-
+  if (p === "/api/journal") return handleJournal(req, res, url.searchParams);
   const m = p.match(/^\/api\/releases\/(.+)$/);
-  if (m && (req.method === "PUT" || req.method === "DELETE")) {
-    const u = requireUser(req, res); if (!u) return;
-    let id;
-    try { id = decodeURIComponent(m[1]); } catch { return send(res, 400, { error: tr("URL invalide.") }); }
-    let idx = releases.findIndex(r => r.release === id);
-
-    if (req.method === "DELETE") {
-      if (idx < 0) return send(res, 404, { error: tr("Release introuvable.") });
-      if (conflict(releases[idx], url.searchParams.get("base"))) return sendConflict(res, id, releases[idx]);
-      journal.add(auteur(u), "suppression", releases[idx], null);
-      releases.splice(idx, 1);
-      await persist();
-      return send(res, 200, { ok: true });
-    }
-
-    const body = await readJson(req, res); if (!body) return;
-    const problem = validRelease(body);
-    if (problem) return send(res, 400, { error: problem });
-    if (body.release !== id) return send(res, 400, { error: tr("Le numéro de release ne correspond pas à l'URL.") });
-    // Position relue : la liste a pu changer pendant la réception du corps. Plus d'attente jusqu'à la modification.
-    idx = releases.findIndex(r => r.release === id);
-    if (body.create && idx >= 0) return send(res, 409, { error: tr("La release {0} existe déjà.", id) });
-    if (conflict(releases[idx], body.base)) return sendConflict(res, id, releases[idx]);
-
-    const rec = {
-      release: body.release.trim(), version: body.version.trim(), date: body.date, statut: body.statut,
-      composants: Object.fromEntries(Object.entries(body.composants).map(([k, v]) => [k.trim(), v.trim()])),
-      notes: (body.notes || "").trim(), maj: new Date().toISOString(),
-    };
-    // L'ancienne prod change aussi de « maj » : un formulaire ouvert dessus ne peut pas la remettre en prod par erreur.
-    if (rec.statut === "prod") releases.forEach((r, i) => {
-      if (r.statut !== "prod" || r.release === rec.release) return;
-      releases[i] = { ...r, statut: RETIREE, maj: rec.maj };
-      journal.add(auteur(u), "retrait", r, releases[i], rec.release);
-    });
-    journal.add(auteur(u), idx >= 0 ? "modification" : "creation", releases[idx] || null, rec);
-    if (idx >= 0) releases[idx] = rec; else releases.push(rec);
-    await persist();
-    return send(res, idx >= 0 ? 200 : 201, rec);
-  }
+  if (m && (req.method === "PUT" || req.method === "DELETE")) return handleRelease(req, res, m[1], base);
 
   if (p.startsWith("/api/")) return send(res, 404, { error: tr("Route inconnue.") });
   if (req.method === "GET" || req.method === "HEAD") return serveStatic(req, res, p);
   return send(res, 405, { error: tr("Méthode non autorisée.") });
+}
+
+// Journal : réservé aux personnes connectées, car il garde le contenu supprimé ou corrigé.
+async function handleJournal(req, res, params) {
+  if (req.method !== "GET") return send(res, 405, { error: tr("Méthode non autorisée.") });
+  const u = requireUser(req, res); if (!u) return;
+  const release = params.get("release"), objet = params.get("objet");
+  const garder = e => {
+    // Les changements de comptes ne sont montrés qu'aux administrateurs, comme les comptes eux-mêmes.
+    if (e.objet === "compte" && u.role !== "admin") return false;
+    if (release && (e.objet || e.release !== release)) return false;
+    return !objet || (e.objet || "release") === objet;
+  };
+  return send(res, 200, await journal.read(garder, MAX_JOURNAL));
+}
+
+// Release : PUT (création ou modification) et DELETE, réservés aux personnes connectées.
+async function handleRelease(req, res, brut, base) {
+  const u = requireUser(req, res); if (!u) return;
+  let id;
+  try { id = decodeURIComponent(brut); } catch { return send(res, 400, { error: tr("URL invalide.") }); }
+  const find = () => releases.findIndex(r => r.release === id);
+  let idx = find();
+
+  if (req.method === "DELETE") {
+    if (idx < 0) return send(res, 404, { error: tr("Release introuvable.") });
+    if (conflict(releases[idx], base)) return sendConflict(res, id, releases[idx]);
+    journal.add(auteur(u), "suppression", releases[idx], null);
+    releases.splice(idx, 1);
+    await persist();
+    return send(res, 200, { ok: true });
+  }
+
+  const body = await readJson(req, res); if (!body) return;
+  const problem = validRelease(body);
+  if (problem) return send(res, 400, { error: problem });
+  if (body.release !== id) return send(res, 400, { error: tr("Le numéro de release ne correspond pas à l'URL.") });
+  // Position relue : la liste a pu changer pendant la réception du corps. Plus d'attente jusqu'à la modification.
+  idx = find();
+  if (body.create && idx >= 0) return send(res, 409, { error: tr("La release {0} existe déjà.", id) });
+  if (conflict(releases[idx], body.base)) return sendConflict(res, id, releases[idx]);
+
+  const rec = {
+    release: body.release.trim(), version: body.version.trim(), date: body.date, statut: body.statut,
+    composants: Object.fromEntries(Object.entries(body.composants).map(([k, v]) => [k.trim(), v.trim()])),
+    notes: (body.notes || "").trim(), maj: new Date().toISOString(),
+  };
+  // L'ancienne prod change aussi de « maj » : un formulaire ouvert dessus ne peut pas la remettre en prod par erreur.
+  if (rec.statut === "prod") releases.forEach((r, i) => {
+    if (r.statut !== "prod" || r.release === rec.release) return;
+    releases[i] = { ...r, statut: RETIREE, maj: rec.maj };
+    journal.add(auteur(u), "retrait", r, releases[i], rec.release);
+  });
+  journal.add(auteur(u), idx >= 0 ? "modification" : "creation", releases[idx] || null, rec);
+  if (idx >= 0) releases[idx] = rec; else releases.push(rec);
+  await persist();
+  return send(res, idx >= 0 ? 200 : 201, rec);
 }
 
 // ---------- API publique de la prod (voir docs/prod-api.md) ----------
@@ -490,11 +494,9 @@ const CORS = Object.freeze({
 });
 const pnPath = (c, v) => "/api/patchnotes/" + encodeURIComponent(c) + "/" + encodeURIComponent(v);
 // Release en prod. Le serveur garantit qu'il n'y en a qu'une ; par prudence (données importées à la main),
-// on prend la plus récente, avec le même tri que l'interface (date puis numéro, décroissants).
+// on prend la plus récente.
 function currentProd() {
-  const prods = releases.filter(r => r.statut === "prod");
-  prods.sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")) || String(b.release).localeCompare(String(a.release), "fr", { numeric: true }));
-  return prods[0] || null;
+  return releases.filter(r => r.statut === "prod").sort(byRecent)[0] || null;
 }
 // Description publique de la prod. « liste » : composants dans l'ordre des composants par défaut
 // (réglages), puis les autres dans l'ordre du manifeste ; « patchnote » : URL relative ou null.
@@ -560,7 +562,7 @@ async function handleNote(req, res, pm, base) {
   }
 
   // marge pour l'encodage JSON (échappements, caractères multi-octets)
-  const body = await readJson(req, res, MAX_NOTE * 4, tr("Patchnote trop volumineuse (200 Ko max).")); if (!body) return;
+  const body = await readJson(req, res, MAX_NOTE * 4); if (!body) return;
   if (typeof body.markdown !== "string" || !body.markdown.trim()) return send(res, 400, { error: tr("Patchnote vide.") });
   if (body.markdown.length > MAX_NOTE) return send(res, 413, { error: tr("Patchnote trop volumineuse (200 Ko max).") });
 
@@ -574,6 +576,7 @@ async function handleNote(req, res, pm, base) {
   return send(res, idx >= 0 ? 200 : 201, rec);
 }
 
+const REGLAGES = { objet: "reglages", id: "reglages", nom: "" }; // cible dans le journal
 // Applique de nouveaux réglages. Le journal ne garde que les champs qui changent ; sans changement, rien n'est écrit.
 async function changeSettings(u, value) {
   const champs = Object.keys(value).filter(k => k !== "maj" && JSON.stringify(value[k]) !== JSON.stringify(settings[k]));
@@ -584,15 +587,14 @@ async function changeSettings(u, value) {
   settings = { ...value, maj };
   await persistSettings();
 }
-const REGLAGES = { objet: "reglages", id: "reglages", nom: "" };
-const settingsConflict = res => replyConflict(res, settings, tr("Les paramètres ont été modifiés entre-temps par {0}.", who("reglages", "reglages", settings)));
+const settingsConflict = res => replyConflict(res, settings, tr("Les paramètres ont été modifiés entre-temps par {0}.", who(REGLAGES.objet, REGLAGES.id, settings)));
 
 // Réglages du produit : GET libre (l'interface publique en a besoin), PUT réservé aux administrateurs (JSON).
 async function handleSettings(req, res) {
   if (req.method === "GET") return send(res, 200, settings);
   if (req.method !== "PUT") return send(res, 405, { error: tr("Méthode non autorisée.") });
   const u = requireUser(req, res, true); if (!u) return;
-  const body = await readJson(req, res, 20 * 1024, tr("Réglages trop volumineux.")); if (!body) return;
+  const body = await readJson(req, res, 20 * 1024); if (!body) return;
   const v = validSettings(body);
   if (v.error) return send(res, 400, { error: v.error });
   if (conflict(settings, body.base)) return settingsConflict(res);
@@ -630,7 +632,7 @@ async function handleLogo(req, res, base) {
   }
 
   // base64 : 4 caractères pour 3 octets, plus une marge pour l'enveloppe JSON
-  const body = await readJson(req, res, Math.ceil(MAX_LOGO * 4 / 3) + 1024, tr("Image trop volumineuse (200 Ko max).")); if (!body) return;
+  const body = await readJson(req, res, Math.ceil(MAX_LOGO * 4 / 3) + 1024); if (!body) return;
   if (typeof body.data !== "string" || !/^[A-Za-z0-9+/]+={0,2}$/.test(body.data)) return send(res, 400, { error: tr("Image attendue (base64).") });
   const buf = Buffer.from(body.data, "base64");
   if (buf.length > MAX_LOGO) return send(res, 413, { error: tr("Image trop volumineuse (200 Ko max).") });

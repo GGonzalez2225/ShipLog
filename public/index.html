@@ -53,6 +53,7 @@ button:disabled{opacity:.45;cursor:not-allowed}
 @media(max-width:760px){.hero{grid-template-columns:minmax(0,1fr);padding-top:58px}}
 /* Historique et formulaire */
 .main{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:clamp(20px,3vw,40px);align-items:start}
+.formcol{position:sticky;top:16px}
 @media(max-width:960px){.main{grid-template-columns:minmax(0,1fr)}.formcol{order:-1;position:static}}
 .tools{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:14px 0}
 .tools input,.tools select{min-height:44px;border:1px solid var(--line);border-radius:10px;padding:0 12px;background:var(--bg)}
@@ -74,7 +75,7 @@ button:disabled{opacity:.45;cursor:not-allowed}
 .legend{font-size:13px;color:var(--mut);display:flex;gap:8px;align-items:center}
 .legend i{width:14px;height:14px;border-radius:4px;background:var(--hi);display:inline-block}
 .empty{border:2px dashed var(--line);border-radius:14px;padding:28px;color:var(--mut);text-align:center}
-.formcol{position:sticky;top:16px}
+.formcol h2,.pnhead h2{font-size:26px}
 form{border:1px solid var(--line);border-radius:18px;padding:clamp(16px,2.5vw,26px);background:var(--soft)}
 label{display:block;font-size:14px;font-weight:500;margin:14px 0 6px}
 .in{width:100%;min-height:44px;border:1px solid var(--line);border-radius:10px;padding:8px 12px;background:var(--bg)}
@@ -164,7 +165,7 @@ dialog::backdrop{background:rgba(13,20,32,.55)}
   </section>
   <aside class="formcol">
     <form id="lf" class="login" novalidate>
-      <h2 style="font-size:26px">Saisir une release</h2>
+      <h2>Saisir une release</h2>
       <p class="hint" style="font-size:15px">La consultation est libre. Pour ajouter, modifier ou supprimer une release, connecte-toi.</p>
       <label for="usr">Identifiant de connexion</label>
       <input class="in" id="usr" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="40" required>
@@ -174,7 +175,7 @@ dialog::backdrop{background:rgba(13,20,32,.55)}
       <div class="fbtns"><button class="btn" type="submit" id="lbtn">Se connecter</button></div>
     </form>
     <form id="f" novalidate hidden>
-      <h2 id="ftitle" style="font-size:26px">Nouvelle release</h2>
+      <h2 id="ftitle">Nouvelle release</h2>
       <p class="hint" id="who"></p>
       <div class="row2">
         <div><label for="fnum">Release</label><input class="in mono" id="fnum" placeholder="2026.12.1" required></div>
@@ -210,7 +211,7 @@ dialog::backdrop{background:rgba(13,20,32,.55)}
 </dialog>
 <dialog id="set" aria-labelledby="settitle">
   <form id="sf" class="pnin" novalidate>
-    <div class="pnhead"><h2 id="settitle" style="font-size:26px">Paramètres</h2><button type="button" id="setclose" aria-label="Fermer">×</button></div>
+    <div class="pnhead"><h2 id="settitle">Paramètres</h2><button type="button" id="setclose" aria-label="Fermer">×</button></div>
     <p class="hint">Ces réglages s'appliquent à tout le monde dès l'enregistrement. Détails : docs/fr/configuration.md.</p>
 
     <fieldset><legend>Produit</legend>
@@ -260,7 +261,7 @@ dialog::backdrop{background:rgba(13,20,32,.55)}
 </dialog>
 <dialog id="ntf" aria-labelledby="ntftitle">
   <div class="pnin">
-    <div class="pnhead"><h2 id="ntftitle" style="font-size:26px">Notifications</h2><button type="button" id="ntfclose" aria-label="Fermer">×</button></div>
+    <div class="pnhead"><h2 id="ntftitle">Notifications</h2><button type="button" id="ntfclose" aria-label="Fermer">×</button></div>
     <p class="hint">Listes de destinataires à prévenir lors d'une mise en production : adresses e-mail, webhooks génériques, canaux Teams ou Slack. L'envoi est toujours confirmé : au passage en prod, une fenêtre propose les listes et montre le message. Détails : docs/fr/notifications.md.</p>
     <p class="hint" id="ntfsmtp"></p>
     <div id="ntflists" style="margin-top:12px"></div>
@@ -282,7 +283,7 @@ dialog::backdrop{background:rgba(13,20,32,.55)}
 </dialog>
 <dialog id="snd" aria-labelledby="sndtitle">
   <div class="pnin">
-    <div class="pnhead"><h2 id="sndtitle" style="font-size:26px">Notifier la mise en prod</h2><button type="button" id="sndclose" aria-label="Fermer">×</button></div>
+    <div class="pnhead"><h2 id="sndtitle">Notifier la mise en prod</h2><button type="button" id="sndclose" aria-label="Fermer">×</button></div>
     <p id="sndintro"></p>
     <div id="sndchoose">
       <h3 style="font-size:18px;margin-top:8px">Listes à prévenir</h3>
@@ -301,7 +302,7 @@ dialog::backdrop{background:rgba(13,20,32,.55)}
 </dialog>
 <dialog id="jrn" aria-labelledby="jrntitle">
   <div class="pnin">
-    <div class="pnhead"><h2 id="jrntitle" style="font-size:26px"></h2><button type="button" id="jrnclose" aria-label="Fermer">×</button></div>
+    <div class="pnhead"><h2 id="jrntitle"></h2><button type="button" id="jrnclose" aria-label="Fermer">×</button></div>
     <p class="hint">Chaque changement, avec la personne qui l'a fait. Les adresses e-mail, les URL de webhook et les mots de passe n'y figurent jamais.</p>
     <div class="tools" id="jrntools"><select id="jrnobj" aria-label="Filtrer le journal"></select></div>
     <div id="jrnbody"></div>
@@ -310,7 +311,7 @@ dialog::backdrop{background:rgba(13,20,32,.55)}
 </dialog>
 <dialog id="cpt" aria-labelledby="cpttitle">
   <div class="pnin">
-    <div class="pnhead"><h2 id="cpttitle" style="font-size:26px">Comptes</h2><button type="button" id="cptclose" aria-label="Fermer">×</button></div>
+    <div class="pnhead"><h2 id="cpttitle">Comptes</h2><button type="button" id="cptclose" aria-label="Fermer">×</button></div>
     <p class="hint">Un éditeur gère les releases et les patchnotes, et envoie les notifications. Un administrateur gère aussi les paramètres, les listes de destinataires et les comptes.</p>
     <div id="cptlist" style="margin-top:12px"></div>
     <button type="button" id="cptadd">+ Nouveau compte</button>
@@ -334,7 +335,7 @@ dialog::backdrop{background:rgba(13,20,32,.55)}
 </dialog>
 <dialog id="mdp" aria-labelledby="mdptitle">
   <form id="mdpf" class="pnin" novalidate>
-    <div class="pnhead"><h2 id="mdptitle" style="font-size:26px">Changer mon mot de passe</h2><button type="button" id="mdpclose" aria-label="Fermer">×</button></div>
+    <div class="pnhead"><h2 id="mdptitle">Changer mon mot de passe</h2><button type="button" id="mdpclose" aria-label="Fermer">×</button></div>
     <input id="mdpusr" autocomplete="username" hidden>
     <label for="mdpold">Mot de passe actuel</label>
     <input class="in" id="mdpold" type="password" autocomplete="current-password" required>
@@ -347,6 +348,7 @@ dialog::backdrop{background:rgba(13,20,32,.55)}
     <div class="fbtns"><button class="btn" type="submit" id="mdpsave">Changer le mot de passe</button></div>
   </form>
 </dialog>
+<script src="commun.js"></script>
 <script src="markdown.js"></script>
 <script src="i18n.js"></script>
 <script src="app.js"></script>

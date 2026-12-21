@@ -1,6 +1,7 @@
 "use strict";
 {
 const $ = id => document.getElementById(id);
+const { RETIREE, esc, escRegExp, byRecent, onColor, maskUrl, maskDest } = COMMUN;
 // Langue de l'interface : choix mémorisé dans ce navigateur, sinon langue du navigateur (voir i18n.js).
 let lang = I18N.pickLang((navigator.languages || [navigator.language]).join(","));
 try { const l = localStorage.getItem("shiplog_lang"); if (I18N.LANGS.includes(l)) lang = l; } catch { /* stockage bloqué */ }
@@ -13,12 +14,13 @@ let S = {
   numerotation: { release: "{AAAA}.{MM}.{N}{ENV}", version: "" },
   environnements: [{ id: "dev", libelle: "dev", suffixe: "-dev" }, { id: "prod", libelle: "prod", suffixe: "" }],
 };
-const RETIREE = "retirée"; // statut spécial : ancienne prod, hors environnements configurés
 const ENV_REQUIS = ["dev", "prod"];
 const envLabel = id => id === RETIREE ? tr("retirée") : (S.environnements.find(e => e.id === id) || { libelle: id }).libelle;
 const promoteLabel = () => tr("Mettre en {0}", envLabel("prod"));
-const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-let rels = [], editing = null, editBase = null /* release telle qu'à l'ouverture du formulaire */, dirty = false, me = null /* compte connecté : { identifiant, nom, role } */, authed = false, loaded = false, forceSame = false;
+let rels = [], loaded = false;        // releases, et premier chargement réussi
+let me = null, authed = false;        // compte connecté : { identifiant, nom, role }
+let editing = null, editBase = null;  // numéro de la release en cours de modification, et son état à l'ouverture
+let dirty = false, forceSame = false; // saisie en cours, et création d'une release identique confirmée
 // Patchnotes existantes, une par composant et version (le contenu est chargé à l'ouverture).
 let noteIdx = new Set();
 const nk = (c, v) => c + "\n" + v;
@@ -41,7 +43,13 @@ async function api(method, url, body) {
 // ---------- utilitaires ----------
 const today = () => { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
 const fmtDate = s => I18N.fmtDate(lang, s);
-const sorted = () => [...rels].sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")) || String(b.release).localeCompare(String(a.release), "fr", { numeric: true }));
+const sorted = () => [...rels].sort(byRecent);
+// Nom complet de la version d'une release : « Nimbus 1.4.0 ».
+const fullVersion = r => (S.produit + " " + (r.version || "?")).trim();
+// Suppression : version vue par la personne, pour que le serveur détecte un conflit.
+const withBase = (url, maj) => url + "?base=" + encodeURIComponent(maj || "");
+// Tableau HTML ; heads : titres (texte), rows : lignes <tr> déjà en HTML.
+const table = (heads, rows) => `<table class="tbl"><thead><tr>${heads.map(h => `<th>${esc(h)}</th>`).join("")}</tr></thead><tbody>${rows.join("")}</tbody></table>`;
 // Environnement d'une release : une release « retirée » est une ancienne prod.
 const envOf = statut => statut === RETIREE ? "prod" : statut;
 // Release précédente du même environnement (liste triée du plus récent au plus ancien).
@@ -49,13 +57,12 @@ const prevSameEnv = (all, r) => all.slice(all.indexOf(r) + 1).find(x => envOf(x.
 // Numéro suggéré d'après le gabarit des réglages (jetons {AAAA} {MM} {N} {ENV}, ENV = suffixe de l'environnement).
 // Compteur {N} séparé par environnement : le plus grand N des releases qui suivent le même gabarit, plus un.
 // Par défaut « {AAAA}.{MM}.{N}{ENV} » : AAAA.MM.N en prod, AAAA.MM.N-dev, AAAA.MM.N-staging.
-const reEsc = x => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const envSuffix = id => (S.environnements.find(e => e.id === id) || { suffixe: "" }).suffixe;
 function suggest(tpl, suf) {
   const d = new Date(), val = { "{AAAA}": String(d.getFullYear()), "{MM}": String(d.getMonth() + 1).padStart(2, "0"), "{ENV}": suf };
   const parts = String(tpl).split(/(\{(?:AAAA|MM|N|ENV)\})/).filter(Boolean);
   if (!parts.includes("{N}")) return "";
-  const re = new RegExp("^" + parts.map(p => p === "{N}" ? "(\\d+)" : reEsc(val[p] ?? p)).join("") + "$");
+  const re = new RegExp("^" + parts.map(p => p === "{N}" ? "(\\d+)" : escRegExp(val[p] ?? p)).join("") + "$");
   let n = 0;
   for (const r of rels) { const m = re.exec(String(r.release)); if (m) n = Math.max(n, +m[1]); }
   return parts.map(p => p === "{N}" ? String(n + 1) : (val[p] ?? p)).join("");
@@ -87,7 +94,7 @@ async function copyText(txt) {
 // ---------- rendu ----------
 function renderProd(all) {
   const p = all.find(r => r.statut === "prod");
-  $("prodNum").textContent = p ? (S.produit + " " + (p.version || "?")).trim() : tr("Aucune");
+  $("prodNum").textContent = p ? fullVersion(p) : tr("Aucune");
   $("prodRel").textContent = p ? tr("Release {0}", p.release) : "";
   $("prodMeta").textContent = p ? tr("Depuis le {0}", fmtDate(p.date)) : rels.length ? tr("Aucune release au statut prod.") : tr("Aucune release saisie pour l'instant.");
   $("prodChips").innerHTML = p ? Object.entries(p.composants || {}).map(([k, v]) => {
@@ -116,14 +123,14 @@ function renderList(all = sorted()) {
       return `<div class="comp${chg ? " chg" : ""}" title="${esc(tip)}">${inner}</div>`;
     }).join("");
     const id = esc(r.release);
+    const btn = (action, label, attrs = "") => `<button data-a="${action}" data-id="${id}"${attrs}>${esc(label)}</button>`;
     // « Mettre en prod » depuis tout environnement autre que prod (dev, staging ou environnement personnalisé).
-    const promote = authed && r.statut !== "prod" && r.statut !== RETIREE ? `<button class="btn" data-a="promote" data-id="${id}">${esc(promoteLabel())}</button>` : "";
     // « Notifier… » : (re)prévenir les listes pour la release en prod (par exemple après un envoi en échec).
-    const notif = authed && r.statut === "prod" ? `<button data-a="notify" data-id="${id}">${esc(tr("Notifier…"))}</button>` : "";
-    const edit = authed ? `${promote}${notif}<button data-a="edit" data-id="${id}">${esc(tr("Modifier"))}</button><button data-a="dup" data-id="${id}">${esc(tr("Partir de celle-ci"))}</button><button data-a="journal" data-id="${id}">${esc(tr("Journal"))}</button><button data-a="del" data-id="${id}" data-maj="${esc(r.maj)}">${esc(tr("Supprimer"))}</button>` : "";
-    return `<article class="rel${r.statut === "prod" ? " isprod" : ""}"><div class="rhead"><span class="rnum">${esc((S.produit + " " + (r.version || "?")).trim())}</span>${prev && prev.version !== r.version ? `<span class="st up">${esc(tr("nouvelle version"))}</span>` : ""}<span class="mono">${id}</span><span class="st ${esc(r.statut)}">${esc(envLabel(r.statut))}</span><span class="date">${esc(fmtDate(r.date))}</span></div>
+    const edit = !authed ? "" : (r.statut === "prod" ? btn("notify", tr("Notifier…")) : r.statut !== RETIREE ? btn("promote", promoteLabel(), ' class="btn"') : "")
+      + btn("edit", tr("Modifier")) + btn("dup", tr("Partir de celle-ci")) + btn("journal", tr("Journal")) + btn("del", tr("Supprimer"), ` data-maj="${esc(r.maj)}"`);
+    return `<article class="rel${r.statut === "prod" ? " isprod" : ""}"><div class="rhead"><span class="rnum">${esc(fullVersion(r))}</span>${prev && prev.version !== r.version ? `<span class="st up">${esc(tr("nouvelle version"))}</span>` : ""}<span class="mono">${id}</span><span class="st ${esc(r.statut)}">${esc(envLabel(r.statut))}</span><span class="date">${esc(fmtDate(r.date))}</span></div>
       <div class="comps">${comps}</div>${r.notes ? `<p class="notes">${esc(r.notes)}</p>` : ""}
-      <div class="acts"><button data-a="copy" data-id="${id}">${esc(tr("Copier le YAML"))}</button>${edit}</div></article>`;
+      <div class="acts">${btn("copy", tr("Copier le YAML"))}${edit}</div></article>`;
   }).join("");
 }
 function render() { const all = sorted(); renderProd(all); renderList(all); }
@@ -132,16 +139,21 @@ const roleLabel = r => r === "admin" ? tr("Administrateur") : tr("Éditeur");
 const whoText = () => { $("who").textContent = me ? tr("Connecté : {0} ({1})", me.nom, roleLabel(me.role)) : ""; };
 function setAuth(compte) {
   me = compte || null; authed = !!me;
-  if (!me) { NT = null; /* listes (adresses, URL secrètes) oubliées à la déconnexion */ for (const d of ["set", "ntf", "snd", "jrn", "cpt", "mdp"]) $(d).close(); }
+  if (!me) {
+    NT = null; // listes (adresses, URL secrètes) oubliées à la déconnexion
+    for (const d of ["set", "ntf", "snd", "jrn", "cpt", "mdp"]) $(d).close();
+  }
   $("lf").hidden = authed; $("f").hidden = !authed;
   $("openset").hidden = $("opencpt").hidden = !isAdmin();
   whoText(); render();
 }
 // Session expirée ou révoquée : ferme les fenêtres protégées et affiche le message sur la connexion.
 function expireSession() { setAuth(null); $("lerr").textContent = tr("Session expirée : reconnecte-toi."); }
+// Erreur d'une fenêtre : affichée dans errId. Sans errId (fenêtre pas encore ouverte) : message temporaire.
 function dialogFail(x, errId, dialog) {
   if (x.status === 401) return expireSession();
-  if (x.status === 403) { if (dialog) $(dialog).close(); load(); toast(x.message); return; }
+  if (x.status === 403) { if (dialog) $(dialog).close(); load(); } // rôle changé entre-temps
+  if (x.status === 403 || !errId) return toast(x.message);
   $(errId).textContent = x.message;
 }
 
@@ -238,19 +250,22 @@ async function promote(r, b) {
   try { await api("PUT", "/api/releases/" + encodeURIComponent(num), { ...p, create: true }); await load(); toast(tr("Release {0} créée en {1} depuis {2}", num, envLabel("prod"), r.release)); offerNotify(num); }
   catch (x) { if (x.status === 401) setAuth(null); toast(x.message); b.disabled = false; b.textContent = promoteLabel(); }
 }
+// Boutons d'une release dans l'historique.
 async function act(e) {
   const b = e.target.closest("button[data-a]"); if (!b) return;
-  if (b.dataset.a === "note") return openNote(b.dataset.c, b.dataset.v);
-  const r = rels.find(x => x.release === b.dataset.id); if (!r) return;
   const a = b.dataset.a;
+  if (a === "note") return openNote(b.dataset.c, b.dataset.v);
+  const r = rels.find(x => x.release === b.dataset.id); if (!r) return;
   if (a === "notify") return openSend(r.release, false);
-  if (a === "promote") { if (armed(b, tr("Confirmer : {0}", promoteLabel().toLowerCase()), promoteLabel())) await promote(r, b); return; }
   if (a === "journal") return openJournal(r.release);
-  if (a === "copy") { toast(await copyText(yaml(r)) ? tr("YAML copié") : tr("Copie impossible depuis ce navigateur")); }
-  if (a === "edit" || a === "dup") { fillForm(r, a === "dup"); dirty = true; $("f").scrollIntoView({ behavior: "smooth", block: "start" }); }
-  if (a === "del") {
-    if (!armed(b, tr("Confirmer la suppression"), tr("Supprimer"))) return;
-    try { await api("DELETE", "/api/releases/" + encodeURIComponent(r.release) + "?base=" + encodeURIComponent(b.dataset.maj)); await load(); toast(tr("Release {0} supprimée", r.release)); }
+  if (a === "copy") return toast(await copyText(yaml(r)) ? tr("YAML copié") : tr("Copie impossible depuis ce navigateur"));
+  if (a === "edit" || a === "dup") {
+    fillForm(r, a === "dup"); dirty = true;
+    return $("f").scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+  if (a === "promote" && armed(b, tr("Confirmer : {0}", promoteLabel().toLowerCase()), promoteLabel())) return promote(r, b);
+  if (a === "del" && armed(b, tr("Confirmer la suppression"), tr("Supprimer"))) {
+    try { await api("DELETE", withBase("/api/releases/" + encodeURIComponent(r.release), b.dataset.maj)); await load(); toast(tr("Release {0} supprimée", r.release)); }
     catch (x) { if (x.status === 401) setAuth(null); else if (x.status === 409) await load(); toast(x.message); }
   }
 }
@@ -258,7 +273,8 @@ async function act(e) {
 // ---------- chargement ----------
 async function load() {
   try {
-    const [r, n, st, moi] = await Promise.all([api("GET", "/api/releases"), api("GET", "/api/patchnotes").catch(() => null), api("GET", "/api/settings").catch(() => null), authed ? api("GET", "/api/me").catch(() => null) : null]);
+    const facultatif = url => api("GET", url).catch(() => null);
+    const [r, n, st, moi] = await Promise.all([api("GET", "/api/releases"), facultatif("/api/patchnotes"), facultatif("/api/settings"), authed ? facultatif("/api/me") : null]);
     rels = r;
     // Rôle ou nom changé par un administrateur. Une session coupée n'est signalée qu'à la prochaine action, pour garder la saisie à l'écran.
     if (authed && moi && moi.compte && JSON.stringify(moi.compte) !== JSON.stringify(me)) setAuth(moi.compte);
@@ -307,7 +323,7 @@ function journalDetail(e) {
 const authorCell = a => a ? `<span title="${esc(a.identifiant)}">${esc(a.nom)}</span>` : "—"; // absent des entrées d'avant les comptes
 // Objets du journal autres que les releases. La valeur d'un champ est mise en texte ; null si elle est vide.
 const objetLabel = o => ({ release: tr("Releases"), patchnote: tr("Patchnotes"), reglages: tr("Paramètres"), liste: tr("Listes de destinataires"), compte: tr("Comptes") })[o];
-const cibleLabel = e => !e.objet ? e.release : e.objet === "patchnote" ? tr("Patchnote {0}", e.nom) : e.objet === "reglages" ? tr("Paramètres") : e.objet === "liste" ? tr("Liste « {0} »", e.nom) : tr("Compte {0}", e.nom);
+const cibleLabel = e => e.objet ? { patchnote: tr("Patchnote {0}", e.nom), reglages: tr("Paramètres"), liste: tr("Liste « {0} »", e.nom), compte: tr("Compte {0}", e.nom) }[e.objet] : e.release;
 const canaux = n => TYPES.filter(t => n[t]).map(t => t === "email" ? trn(n[t], "{0} e-mail", "{0} e-mails") : n[t] + " " + typeLabel(t)).join(", ") || tr("aucun destinataire");
 const etat = actif => actif ? tr("actif") : tr("désactivé");
 // Champs d'un objet : [libellé, texte].
@@ -346,9 +362,13 @@ async function openJournal(release, objet = "") {
   try {
     const j = await api("GET", "/api/journal" + (release ? "?release=" + encodeURIComponent(release) : objet ? "?objet=" + objet : ""));
     if (jrnReq !== demande) return;
-    $("jrnbody").innerHTML = j.entrees.length ? `<table class="tbl"><thead><tr><th>${esc(tr("Date"))}</th><th>${esc(tr("Auteur"))}</th><th>${esc(tr("Action"))}</th>${release ? "" : `<th>${esc(tr("Objet"))}</th>`}<th>${esc(tr("Détail"))}</th></tr></thead><tbody>${j.entrees.map(e =>
-      `<tr><td>${esc(fmtStamp(e.date))}</td><td>${authorCell(e.auteur)}</td><td>${esc(actionLabel(e.action))}${e.cause ? "<br>" + esc(tr("remplacée par {0}", e.cause)) : ""}</td>${release ? "" : `<td${e.objet ? "" : ' class="mono"'}>` + esc(cibleLabel(e)) + "</td>"}<td class="jd">${esc(e.objet ? objetDetail(e.objet, e.avant, e.apres).join("\n") : journalDetail(e))}</td></tr>`).join("")}</tbody></table>${j.total > j.entrees.length ? `<p class="hint">${esc(tr("{0} entrées les plus récentes sur {1}.", j.entrees.length, j.total))}</p>` : ""}`
-      : `<p class="hint">${esc(tr("Aucune modification enregistrée."))}</p>`;
+    // La colonne « Objet » n'a de sens que dans le journal complet.
+    const ligne = e => `<tr><td>${esc(fmtStamp(e.date))}</td><td>${authorCell(e.auteur)}</td><td>${esc(actionLabel(e.action))}${e.cause ? "<br>" + esc(tr("remplacée par {0}", e.cause)) : ""}</td>`
+      + (release ? "" : `<td${e.objet ? "" : ' class="mono"'}>${esc(cibleLabel(e))}</td>`)
+      + `<td class="jd">${esc(e.objet ? objetDetail(e.objet, e.avant, e.apres).join("\n") : journalDetail(e))}</td></tr>`;
+    $("jrnbody").innerHTML = !j.entrees.length ? `<p class="hint">${esc(tr("Aucune modification enregistrée."))}</p>`
+      : table([tr("Date"), tr("Auteur"), tr("Action"), ...(release ? [] : [tr("Objet")]), tr("Détail")], j.entrees.map(ligne))
+        + (j.total > j.entrees.length ? `<p class="hint">${esc(tr("{0} entrées les plus récentes sur {1}.", j.entrees.length, j.total))}</p>` : "");
   } catch (x) {
     $("jrnbody").innerHTML = "";
     dialogFail(x, "jrnerr", "jrn");
@@ -384,7 +404,9 @@ async function noteFail(x) {
     const { c, v } = noteCur; await load(); await openNote(c, v);
     $("pnerr").textContent = x.message + " " + tr("La version actuelle est affichée. Recommence si tu veux quand même la changer."); return;
   }
-  if (x.status === 401) { setAuth(null); $("pnacts").hidden = true; } $("pnerr").textContent = x.message; }
+  if (x.status === 401) { setAuth(null); $("pnacts").hidden = true; }
+  $("pnerr").textContent = x.message;
+}
 $("pnup").onclick = () => $("pnfile").click();
 $("pnfile").onchange = async () => {
   const f = $("pnfile").files[0]; $("pnfile").value = "";
@@ -399,7 +421,7 @@ $("pnfile").onchange = async () => {
 $("pndel").onclick = async () => {
   const b = $("pndel");
   if (!noteCur || !armed(b, tr("Confirmer la suppression"), tr("Supprimer la patchnote"))) return;
-  try { await api("DELETE", pnUrl(noteCur.c, noteCur.v) + "?base=" + encodeURIComponent(noteCur.maj || "")); await noteChanged(tr("Patchnote supprimée")); }
+  try { await api("DELETE", withBase(pnUrl(noteCur.c, noteCur.v), noteCur.maj)); await noteChanged(tr("Patchnote supprimée")); }
   catch (x) { await noteFail(x); }
 };
 // URL absolue de l'API publique de la prod (voir docs/prod-api.md), à coller dans un dashboard.
@@ -420,13 +442,6 @@ $("lf").addEventListener("submit", async e => {
 $("logout").onclick = async () => { try { await api("POST", "/api/logout"); } catch { /* ignore */ } dirty = false; editing = null; setAuth(null); };
 
 // ---------- réglages : application à l'interface ----------
-// Couleur du texte posé sur la couleur principale (même calcul que onColor côté serveur).
-function onColor(hex) {
-  const lin = c => { c /= 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
-  const [r, g, b] = [1, 3, 5].map(i => lin(parseInt(hex.slice(i, i + 2), 16)));
-  const L = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-  return 1.05 / (L + 0.05) >= (L + 0.05) / 0.0737 ? "#ffffff" : "#1d2b3a";
-}
 // Options d'une liste de statuts : environnements configurés (dans l'ordre) puis « retirée ».
 const statusOptions = () => [...S.environnements.map(e => [e.id, e.libelle]), [RETIREE, envLabel(RETIREE)]]
   .map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join("");
@@ -565,7 +580,7 @@ $("slogofile").onchange = async () => {
 $("slogodel").onclick = async () => {
   // Image importée : supprimée sur le serveur ; URL : simplement effacée (prise en compte à l'enregistrement).
   if (S.logo.startsWith("/api/logo") && $("slogo").value.trim() === S.logo) {
-    try { applySettings(await api("DELETE", "/api/logo?base=" + encodeURIComponent(setBase.maj || ""))); setBase = S; toast(tr("Logo retiré")); } catch (x) { return settingsFail(x); }
+    try { applySettings(await api("DELETE", withBase("/api/logo", setBase.maj))); setBase = S; toast(tr("Logo retiré")); } catch (x) { return settingsFail(x); }
   }
   $("slogo").value = ""; logoPreview();
 };
@@ -574,11 +589,6 @@ $("slogodel").onclick = async () => {
 // Réservé aux personnes connectées : les listes contiennent des adresses de clients et des URL de webhook (secrets).
 const TYPES = ["email", "webhook", "teams", "slack"];
 const typeLabel = t => ({ email: tr("E-mail"), webhook: "Webhook", teams: "Teams", slack: "Slack" }[t] || t);
-// URL de webhook masquée à l'affichage (même règle que le serveur) : origine, début du chemin, 4 derniers caractères.
-function maskUrl(v) {
-  try { const u = new URL(v), rest = u.pathname + u.search; return u.origin + (rest.length > 14 ? rest.slice(0, 8) + "…" + rest.slice(-4) : "/…"); } catch { return "…"; }
-}
-const maskDest = d => d.type === "email" ? d.valeur : maskUrl(d.valeur);
 let NT = null; // { listes, historique, email, lienPublic }
 async function loadNotif() { NT = await api("GET", "/api/notifications"); return NT; }
 const fmtStamp = iso => { const d = new Date(iso); return isNaN(d) ? "" : lang === "en" ? d.toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" }) : d.toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" }); };
@@ -587,8 +597,8 @@ const summary = l => {
   return canaux(n);
 };
 // Tableau des résultats d'envoi (un par destinataire).
-const resultsTable = rs => `<table class="tbl"><thead><tr>${[tr("Résultat"), tr("Canal"), tr("Destinataire"), tr("Détail")].map(h => `<th>${esc(h)}</th>`).join("")}</tr></thead><tbody>${rs.map(r =>
-  `<tr><td class="${r.ok ? "ok" : "ko"}">${esc(r.ok ? tr("Envoyé") : tr("Échec"))}</td><td>${esc(typeLabel(r.type))}</td><td>${esc(r.libelle ? r.libelle + " · " : "")}<span class="mono">${esc(r.destinataire)}</span>${r.listes && r.listes.length ? '<br><span class="hint">' + esc(r.listes.join(", ")) + "</span>" : ""}</td><td>${esc(r.message)}</td></tr>`).join("")}</tbody></table>`;
+const resultsTable = rs => table([tr("Résultat"), tr("Canal"), tr("Destinataire"), tr("Détail")], rs.map(r =>
+  `<tr><td class="${r.ok ? "ok" : "ko"}">${esc(r.ok ? tr("Envoyé") : tr("Échec"))}</td><td>${esc(typeLabel(r.type))}</td><td>${esc(r.libelle ? r.libelle + " · " : "")}<span class="mono">${esc(r.destinataire)}</span>${r.listes && r.listes.length ? '<br><span class="hint">' + esc(r.listes.join(", ")) + "</span>" : ""}</td><td>${esc(r.message)}</td></tr>`));
 
 // --- fenêtre Notifications : gestion des listes ---
 let ntfEdit = null; // { id|null, rows: [{ type, valeur, libelle, saved }] }
@@ -597,8 +607,8 @@ function renderNtf() {
   $("ntflists").innerHTML = NT.listes.length ? NT.listes.map(l => `<div class="ncard"><b>${esc(l.nom)}</b><p class="hint">${esc(summary(l))}</p>
     ${isAdmin() ? `<div class="acts"><button type="button" data-l="edit" data-id="${esc(l.id)}">${esc(tr("Modifier"))}</button><button type="button" data-l="del" data-id="${esc(l.id)}">${esc(tr("Supprimer"))}</button></div>` : ""}</div>`).join("")
     : `<div class="empty" style="margin-bottom:10px">${esc(tr("Aucune liste pour l'instant."))}</div>`;
-  $("ntfhist").innerHTML = NT.historique.length ? `<table class="tbl"><thead><tr>${[tr("Date"), tr("Auteur"), tr("Release"), tr("Listes"), tr("Envoyés"), tr("Échecs")].map(h => `<th>${esc(h)}</th>`).join("")}</tr></thead><tbody>${NT.historique.slice(0, 15).map(h =>
-    `<tr><td>${esc(fmtStamp(h.date))}</td><td>${authorCell(h.auteur)}</td><td class="mono">${esc(h.release)}</td><td>${esc((h.listes || []).join(", "))}</td><td>${esc(h.succes)}</td><td class="${h.echecs ? "ko" : ""}">${esc(h.echecs)}</td></tr>`).join("")}</tbody></table>`
+  $("ntfhist").innerHTML = NT.historique.length ? table([tr("Date"), tr("Auteur"), tr("Release"), tr("Listes"), tr("Envoyés"), tr("Échecs")], NT.historique.slice(0, 15).map(h =>
+    `<tr><td>${esc(fmtStamp(h.date))}</td><td>${authorCell(h.auteur)}</td><td class="mono">${esc(h.release)}</td><td>${esc((h.listes || []).join(", "))}</td><td>${esc(h.succes)}</td><td class="${h.echecs ? "ko" : ""}">${esc(h.echecs)}</td></tr>`))
     : `<p class="hint">${esc(tr("Aucun envoi pour l'instant."))}</p>`;
 }
 function renderRows() {
@@ -622,7 +632,7 @@ function editList(l) {
 function closeEdit() { ntfEdit = null; $("ntfedit").hidden = true; $("ntfadd").hidden = !isAdmin(); }
 async function openNtf() {
   closeEdit();
-  try { await loadNotif(); } catch (x) { return dialogFail(x, "lerr"); }
+  try { await loadNotif(); } catch (x) { return dialogFail(x); }
   renderNtf(); $("ntf").showModal();
 }
 $("openntf").onclick = openNtf;
@@ -647,8 +657,8 @@ $("ntfrows").addEventListener("click", async e => {
   if (!d.valeur.trim()) { $("ntferr").textContent = tr("Indique d'abord l'adresse ou l'URL."); return; }
   b.disabled = true; b.textContent = tr("Envoi…"); $("ntferr").textContent = "";
   try {
-    const r = await api("POST", "/api/notifications/tester", { type: d.type, valeur: d.valeur.trim(), libelle: d.libelle.trim() });
-    const dest = maskDest({ type: d.type, valeur: d.valeur.trim() });
+    const cible = { type: d.type, valeur: d.valeur.trim(), libelle: d.libelle.trim() };
+    const r = await api("POST", "/api/notifications/tester", cible), dest = maskDest(cible);
     $("ntferr").textContent = r.ok ? tr("Test envoyé à {0} : {1}", dest, r.message) : tr("Échec du test pour {0} : {1}", dest, r.message);
     if (r.ok) toast(tr("Message de test envoyé"));
   } catch (x) { dialogFail(x, "ntferr", "ntf"); }
@@ -666,7 +676,11 @@ $("ntfedit").addEventListener("submit", async e => {
     closeEdit(); await loadNotif(); renderNtf(); toast(tr("Liste « {0} » enregistrée", nom));
   } catch (x) {
     dialogFail(x, "ntferr", "ntf");
-    if (x.data && x.data.conflit) { const now = x.data.actuelle; ntfEdit.base = now.maj; $("ntferr").textContent = conflictHelp(x, now.nom + ", " + summary(now)); await loadNotif(); renderNtf(); }
+    if (x.data && x.data.conflit) {
+      const now = x.data.actuelle; ntfEdit.base = now.maj;
+      $("ntferr").textContent = conflictHelp(x, now.nom + ", " + summary(now));
+      await loadNotif(); renderNtf();
+    }
   }
   finally { $("ntfsave").disabled = false; }
 });
@@ -675,8 +689,14 @@ $("ntflists").addEventListener("click", async e => {
   const l = NT.listes.find(x => x.id === b.dataset.id); if (!l) return;
   if (b.dataset.l === "edit") return editList(l);
   if (!armed(b, tr("Confirmer la suppression"), tr("Supprimer"))) return;
-  try { await api("DELETE", "/api/notifications/listes/" + encodeURIComponent(l.id) + "?base=" + encodeURIComponent(l.maj || "")); if (ntfEdit && ntfEdit.id === l.id) closeEdit(); await loadNotif(); renderNtf(); toast(tr("Liste « {0} » supprimée", l.nom)); }
-  catch (x) { dialogFail(x, "ntferr", "ntf"); if (x.status === 409 || x.status === 404) { toast(x.message); await loadNotif(); renderNtf(); } }
+  try {
+    await api("DELETE", withBase("/api/notifications/listes/" + l.id, l.maj));
+    if (ntfEdit && ntfEdit.id === l.id) closeEdit();
+    await loadNotif(); renderNtf(); toast(tr("Liste « {0} » supprimée", l.nom));
+  } catch (x) {
+    dialogFail(x, "ntferr", "ntf");
+    if (x.status === 409 || x.status === 404) { toast(x.message); await loadNotif(); renderNtf(); } // modifiée ou supprimée entre-temps
+  }
 });
 
 // --- fenêtre Notifier : choix des listes, aperçu, envoi confirmé ---
@@ -688,9 +708,9 @@ async function offerNotify(release) {
 }
 async function openSend(release, afterPromote) {
   const r = rels.find(x => x.release === release); if (!r) return;
-  try { if (!afterPromote || !NT) await loadNotif(); } catch (x) { return dialogFail(x, "lerr"); }
+  try { if (!afterPromote || !NT) await loadNotif(); } catch (x) { return dialogFail(x); }
   sndRel = release; sndHtml = "";
-  $("sndintro").textContent = (afterPromote ? tr("La release {0} est maintenant en {1}.", release, envLabel("prod")) : tr("Release {0} ({1}).", release, (S.produit + " " + r.version).trim()))
+  $("sndintro").textContent = (afterPromote ? tr("La release {0} est maintenant en {1}.", release, envLabel("prod")) : tr("Release {0} ({1}).", release, fullVersion(r)))
     + " " + tr("Choisis les listes à prévenir, vérifie le message, puis confirme l'envoi. Rien ne part sans confirmation.");
   $("sndchoose").hidden = false; $("sndres").hidden = true; $("sndres").innerHTML = ""; $("snderr").textContent = "";
   $("sndlists").innerHTML = NT.listes.length ? NT.listes.map(l => `<label class="chk"><input type="checkbox" value="${esc(l.id)}"${l.destinataires.length ? "" : " disabled"}> <span><b>${esc(l.nom)}</b> <span class="hint">${esc(summary(l))}</span></span></label>`).join("")
@@ -751,7 +771,7 @@ function editAccount(c) {
 function closeAccount() { cptEdit = null; $("cptedit").hidden = true; $("cptadd").hidden = false; $("cptpwd").value = ""; }
 async function openAccounts() {
   closeAccount();
-  try { CPT = await api("GET", "/api/comptes"); } catch (x) { return x.status === 401 ? expireSession() : (load(), toast(x.message)); }
+  try { CPT = await api("GET", "/api/comptes"); } catch (x) { return dialogFail(x); }
   renderAccounts(); $("cpt").showModal();
 }
 $("opencpt").onclick = openAccounts;
@@ -770,7 +790,11 @@ $("cptedit").addEventListener("submit", async e => {
     CPT = await api("GET", "/api/comptes"); renderAccounts();
   } catch (x) {
     dialogFail(x, "cpterr", "cpt");
-    if (x.data && x.data.conflit) { const now = cptEdit = x.data.actuelle; $("cpterr").textContent = conflictHelp(x, now.nom + ", " + roleLabel(now.role) + ", " + etat(now.actif)); CPT = CPT.map(c => c.id === now.id ? now : c); renderAccounts(); }
+    if (x.data && x.data.conflit) {
+      const now = cptEdit = x.data.actuelle;
+      $("cpterr").textContent = conflictHelp(x, now.nom + ", " + roleLabel(now.role) + ", " + etat(now.actif));
+      CPT = CPT.map(c => c.id === now.id ? now : c); renderAccounts();
+    }
   }
   finally { $("cptsave").disabled = false; }
 });
