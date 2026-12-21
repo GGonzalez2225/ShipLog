@@ -53,6 +53,16 @@ Generate a `SESSION_SECRET`:
 node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 ```
 
+### Prebuilt image
+
+Each version is published on GitHub Container Registry, for `amd64` and `arm64`. No need to clone the repository: create a `.env` file from [.env.example](.env.example), then run:
+
+```bash
+docker run -d --name shiplog --restart unless-stopped \
+  -p 8080:3000 --env-file .env -v shiplog-data:/app/data \
+  ghcr.io/ggonzalez2225/shiplog:1.0.0
+```
+
 ### Without Docker
 
 Requires Node.js 20 or later. Nothing to install.
@@ -185,3 +195,7 @@ test/              Tests (node:test)
 ```
 
 Run the tests with `npm test`.
+
+## License
+
+[MIT](LICENSE)

@@ -135,6 +135,11 @@ Doc complète : `docs/prod-api.md` (`docs/fr/prod-api.md`). Décisions prises (n
 ## Déploiement Docker
 
 - Service Compose `shiplog`, image `shiplog:1.0.0`, volume `shiplog-data` monté sur `/app/data`. Le volume a un nom fixe (`name: shiplog-data`) : il ne dépend pas du nom du dossier du projet.
+- Image publiée : `ghcr.io/ggonzalez2225/shiplog` (`amd64`, `arm64`).
+- CI (`.github/workflows/ci.yml`) : tests sur Node 20, 22 et 24, build et démarrage de l'image, sur chaque PR et sur `main`.
+- Publier une version (`.github/workflows/release.yml`) : mettre à jour la version dans `package.json`, `docker-compose.yml` et les deux README, merger, puis pousser le tag `vX.Y.Z` depuis `main`. Le workflow refuse un tag différent de `package.json`, publie l'image et crée la release GitHub.
+- Actions GitHub épinglées par SHA, version en commentaire.
+- Licence MIT (`LICENSE`).
 - Fichiers de données : `releases.json`, `patchnotes.json`, `settings.json`, `notifications.json`, `logo`.
 
 ## Conventions de travail
