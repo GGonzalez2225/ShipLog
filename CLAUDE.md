@@ -47,6 +47,7 @@ Format :
   "composants": ["nimbus-api", "postgresql"],
   "couleur": "#006fe0",
   "logo": "",
+  "langue": "fr",
   "numerotation": { "release": "{AAAA}.{MM}.{N}{ENV}", "version": "1.0.0" },
   "environnements": [
     { "id": "dev", "libelle": "dev", "suffixe": "-dev" },
@@ -95,6 +96,15 @@ Décisions prises (ne pas changer sans demander) :
 - Interface : la saisie est gardée, les différences sont affichées, un second clic sur Enregistrer remplace la version actuelle (`conflictText`, `editBase` dans `public/app.js`).
 - Code : `lib/journal.js`, `conflict` / `sendConflict` dans `server.js`. Tests : `test/journal.test.js`.
 
+## Langues (français, anglais)
+
+- `public/i18n.js` : dictionnaire unique partagé navigateur / serveur. **La clé est le texte français**, `{0}`, `{1}` sont les arguments. `tr("…")` traduit, `trn(n, "singulier", "pluriel")` gère les pluriels. Une clé est toujours une chaîne littérale, sinon le test ne la voit pas.
+- Tout nouveau texte visible (page, `app.js`, erreur du serveur, message envoyé) a son entrée anglaise : `test/i18n.test.js` échoue s'il en manque une ou si une entrée ne sert plus.
+- **Interface** : choix mémorisé dans le navigateur (`shiplog_lang`), sinon langue du navigateur (ni français ni anglais : anglais). Les textes fixes de `index.html` restent en français et sont traduits par `setLang`.
+- **Erreurs de l'API** : `Accept-Language` de la requête, via `lib/lang.js` (`AsyncLocalStorage`). En-tête absent : français.
+- **Messages envoyés et note de « Mettre en prod »** : réglage `langue` (`fr` par défaut), jamais la langue de la personne connectée, car ils partent chez des clients ou sont partagés.
+- **Jamais traduits** : clés JSON, statut `retirée` (affiché « retired »), YAML copié, jetons `{AAAA}`, journaux du serveur (en français).
+
 ## Architecture
 
 - `server.js` : serveur HTTP Node.js **sans aucune dépendance npm** (choix volontaire : pas de `node_modules`, pas de lockfile, surface d'attaque minimale). Sert l'API et les fichiers statiques.
@@ -102,9 +112,9 @@ Décisions prises (ne pas changer sans demander) :
 - Stockage : un fichier `releases.json` (tableau d'objets), écrit de façon atomique (fichier `.tmp` puis `rename`) et sérialisée (file de promesses). Suffisant pour quelques centaines de releases et une petite équipe.
 - `seed/` : données initiales copiées au premier démarrage si le fichier manque dans `DATA_DIR` : `settings.json` (exemple Nimbus) et `releases.json` (vide). Le dossier se change avec `SEED_DIR`.
 - `lib/` : notifications et journal (voir plus haut). Copié dans l'image Docker (`Dockerfile`).
-- Documentation bilingue : `README.md` (anglais) et `README.fr.md` (français) ; `docs/` en anglais et `docs/fr/` en français, mêmes noms de fichiers (`configuration.md`, `prod-api.md`, `notifications.md`), lien de bascule de langue en tête de chaque page. Captures dans `docs/images/`. Les hints de l'interface pointent vers `docs/fr/`.
-- Images du README : `docs/images/promo-en.png` et `promo-fr.png` (logo, nom, tagline et capture de la démo), générées depuis `docs/images/promo-src/promo.html` (commande en tête du fichier). Les régénérer quand l'interface change visiblement, après avoir refait `docs/images/interface.png` avec `npm run demo`. Favicon et icônes : `public/favicon.ico`, `icon-192.png`, `icon-512.png`, `apple-touch-icon.png` (pictogramme seul, sans le nom).
-- `scripts/demo.js` (`npm run demo`) : génère des données fictives (produit fictif **Nimbus**, environnement personnalisé `recette`) dans `demo-data/` (ignoré par Git et Docker) et lance l'app sur le port 3001, mot de passe `demo`. Refuse d'écrire dans le dossier des vraies données. Contient aussi deux listes de notification fictives (adresses `example.com`). Mettre à jour ces données quand le format d'une release, d'une patchnote, des réglages ou des notifications change.
+- Documentation bilingue : `README.md` (anglais) et `README.fr.md` (français) ; `docs/` en anglais et `docs/fr/` en français, mêmes noms de fichiers (`configuration.md`, `prod-api.md`, `notifications.md`), lien de bascule de langue en tête de chaque page. Captures dans `docs/images/`. Les hints de l'interface pointent vers la doc de la langue affichée.
+- Images du README : `docs/images/promo-en.png` et `promo-fr.png` (logo, nom, tagline et capture de la démo), générées depuis `docs/images/promo-src/promo.html` (commande en tête du fichier). Les régénérer quand l'interface change visiblement, après avoir refait `docs/images/interface-en.png` et `interface-fr.png` avec la démo dans chaque langue. Favicon et icônes : `public/favicon.ico`, `icon-192.png`, `icon-512.png`, `apple-touch-icon.png` (pictogramme seul, sans le nom).
+- `scripts/demo.js` (`npm run demo`, `--lang en` pour des données en anglais) : génère des données fictives (produit fictif **Nimbus**, environnement personnalisé `recette`) dans `demo-data/` (ignoré par Git et Docker) et lance l'app sur le port 3001, mot de passe `demo`. Refuse d'écrire dans le dossier des vraies données. Contient aussi deux listes de notification fictives (adresses `example.com`). Mettre à jour ces données quand le format d'une release, d'une patchnote, des réglages ou des notifications change.
 - `test/api.test.js` : tests d'API avec `node:test` (lance le serveur sur un port aléatoire et un dossier temporaire) ; `test/settings.test.js` : réglages (amorçage, migration, validations, environnements, logo, CSP) ; `test/prod-api.test.js` : API publique de la prod (réponse, CORS, OPTIONS, ETag/304) ; `test/markdown.test.js` : rendu Markdown ; `test/smtp.test.js` : client SMTP contre un faux serveur (`test/helpers/fake-smtp.js`, certificat autosigné de test dans `test/fixtures/`) ; `test/notify.test.js` : validation, contenu, charges utiles webhook/Teams/Slack contre un faux serveur HTTP ; `test/notifications.test.js` : API de bout en bout. Lancer `npm test` après toute modification.
 
 ### API publique de la prod
@@ -155,7 +165,7 @@ Doc complète : `docs/prod-api.md` (`docs/fr/prod-api.md`). Décisions prises (n
 ## Conventions de travail
 
 - Garder **zéro dépendance** côté serveur sauf besoin réel ; en discuter avant d'en ajouter une.
-- Textes de l'interface et messages d'erreur en français.
+- Textes de l'interface et messages d'erreur écrits en français dans le code, avec leur traduction anglaise (voir « Langues »).
 - Toute valeur affichée dans le HTML passe par `esc()` (données saisies par des humains).
 - Workflow Git : GitHub Flow (branche `feature/<ticket>-<sujet>`, PR relue, merge dans `main`).
 - Ne jamais commiter `.env` ni `data/`.
@@ -170,6 +180,7 @@ Doc complète : `docs/prod-api.md` (`docs/fr/prod-api.md`). Décisions prises (n
 - Décembre 2026 : notifications de mise en prod (e-mail, webhook, Teams, Slack).
 - Décembre 2026 : renommage en ShipLog, documentation simplifiée et bilingue (anglais / français).
 - Décembre 2026 : journal des modifications et détection des conflits d'édition.
+- Décembre 2026 : interface et notifications en français et en anglais.
 
 ## Pistes d'évolution (non faites)
 

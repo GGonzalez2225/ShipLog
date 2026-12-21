@@ -38,6 +38,10 @@ button:disabled{opacity:.45;cursor:not-allowed}
 
 <style>
 .hero{background:var(--blue);color:var(--on);display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:clamp(20px,4vw,56px);align-items:center}
+.hero{position:relative}
+.langs{position:absolute;top:14px;right:max(5vw,16px);display:flex;gap:4px}
+.langs button{min-height:32px;padding:0 10px;font-size:13px;background:none;color:inherit;border-color:transparent;opacity:.8}
+.langs button[aria-pressed=true]{border-color:currentColor;opacity:1}
 .hero p{margin:8px 0 0;opacity:.85;max-width:46ch}
 .prod{background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.25);border-radius:20px;padding:clamp(18px,3vw,32px)}
 .prod .lab{font-size:14px;opacity:.85;display:flex;gap:8px;align-items:center}
@@ -52,9 +56,10 @@ button:disabled{opacity:.45;cursor:not-allowed}
 .api button{background:none;border:0;padding:0;min-height:0;text-decoration:underline}
 .brand{display:flex;align-items:center;gap:16px}
 .logo{max-height:64px;max-width:160px;object-fit:contain;flex:none}
-@media(max-width:760px){.hero{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:760px){.hero{grid-template-columns:minmax(0,1fr);padding-top:58px}}
 </style>
 <header class="band hero">
+  <div class="langs" id="langs" role="group" aria-label="Langue / Language"><button type="button" data-lang="fr" lang="fr" title="Français">FR</button><button type="button" data-lang="en" lang="en" title="English">EN</button></div>
   <div>
     <div class="brand"><img id="logo" class="logo" alt="" hidden><h1 id="htitle" style="font-size:clamp(34px,5vw,50px)">Releases</h1></div>
     <p id="hsub">La version du produit suit les apports ; la release fige la version exacte de chaque composant.</p>
@@ -212,6 +217,9 @@ button.comp.hasnote{justify-content:flex-start;align-items:center}button.comp.ha
       <label for="scomp">Composants par défaut</label>
       <textarea class="in mono" id="scomp" rows="6" placeholder="api&#10;web"></textarea>
       <p class="hint">Un composant par ligne, dans l'ordre d'affichage (50 au maximum). Ils préremplissent une nouvelle release quand l'historique est vide ; on peut toujours en ajouter d'autres dans le formulaire.</p>
+      <label for="slang">Langue des messages envoyés</label>
+      <select class="in" id="slang"><option value="fr">Français</option><option value="en">English</option></select>
+      <p class="hint">Langue des notifications et de la note ajoutée par une mise en prod. L'interface suit le choix de chaque personne.</p>
     </fieldset>
 
     <fieldset><legend>Apparence</legend>
@@ -321,6 +329,7 @@ button.comp.hasnote{justify-content:flex-start;align-items:center}button.comp.ha
   </div>
 </dialog>
 <script src="markdown.js"></script>
+<script src="i18n.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

@@ -25,6 +25,7 @@ Everything is configurable: product name, components, environments, color, logo 
 - **Notifications** when a release goes to production: email, webhook, Teams, Slack. Always confirmed before sending.
 - **Edit log**: every change to a release is recorded, with its content before and after.
 - **Edit conflicts detected**: two people cannot overwrite each other's changes without knowing.
+- **English and French** interface.
 - **Zero npm dependencies**, strict CSP, signed sessions, brute-force protection.
 
 ## Key concepts
@@ -33,7 +34,7 @@ Everything is configurable: product name, components, environments, color, logo 
 | --- | --- | --- |
 | Product version | Functional version, set by hand | `2.2.0` |
 | Release | A frozen list of components and their versions. Create one each time a component changes. | `2026.12.1`, `2026.12.4-dev` |
-| Status | A configured environment (`dev`, `staging`, `prod` by default) or `retirée` (former production) | one release in `prod` at a time |
+| Status | A configured environment (`dev`, `staging`, `prod` by default) or `retirée` (shown as "retired": former production) | one release in `prod` at a time |
 | Patch note | Markdown notes for one component in one version | `nimbus-api` `2.1.1` |
 
 A component can change (new release) without changing the product version.
@@ -79,12 +80,12 @@ The app listens on http://localhost:3000.
 ### Demo
 
 ```bash
-npm run demo
+npm run demo -- --lang en
 ```
 
-Starts ShipLog on http://localhost:3001 with fictional data (product Nimbus, a custom `recette` environment, releases, patch notes, notification lists). Password: `demo`. The data is regenerated on each run in `demo-data/`. Your real data (`data/`) is never touched.
+Starts ShipLog on http://localhost:3001 with fictional data (product Nimbus, a custom `uat` environment, releases, patch notes, notification lists). Password: `demo`. The data is regenerated on each run in `demo-data/`. Your real data (`data/`) is never touched.
 
-Options: `node scripts/demo.js --no-start` (generate only), `--out <folder>`, `--port <port>`. Set `DEMO_PASSWORD` to change the password.
+Options: `node scripts/demo.js --no-start` (generate only), `--out <folder>`, `--port <port>`. Without `--lang en`, the data is in French. Set `DEMO_PASSWORD` to change the password.
 
 ## Configuration
 
@@ -107,25 +108,32 @@ SMTP details: [docs/notifications.md](docs/notifications.md#email-smtp).
 
 ### Product settings
 
-Once logged in, click **Paramètres** (Settings) in the entry form. You can set:
+Once logged in, click **Settings** in the entry form. You can set:
 
 - the product name and default components;
 - the main color and the logo;
 - the release number template and the first product version;
-- the environments (`dev` and `prod` are required).
+- the environments (`dev` and `prod` are required);
+- the language of notifications.
 
 Details: [docs/configuration.md](docs/configuration.md).
 
-The `seed/` folder holds the initial settings (the Nimbus example) and an empty release list, copied on first start. Replace them with your own before the first start, point `SEED_DIR` to another folder, or change everything later in **Paramètres**.
+The `seed/` folder holds the initial settings (the Nimbus example) and an empty release list, copied on first start. Replace them with your own before the first start, point `SEED_DIR` to another folder, or change everything later in **Settings**.
+
+### Language
+
+The interface is available in English and French. It follows the browser language. The **FR** / **EN** buttons at the top right change it, and the browser remembers the choice.
+
+Notifications do not depend on the interface language, because they may go to customers. Choose theirs in **Settings**, **Language of sent messages**. The default is French.
 
 ## Notifications
 
 When a release goes to production, ShipLog offers to notify recipient lists.
 
 1. Log in and click **Notifications** to create lists (for example "Internal team", "Customers").
-2. Add recipients: email address, webhook URL, Teams URL or Slack URL. **Tester** sends a test message.
-3. Promote a release. A dialog opens: select lists, review the preview, confirm. Or click **Ne notifier personne** (notify no one).
-4. The result is shown for each recipient. The **Notifier…** button on the production release lets you send again.
+2. Add recipients: email address, webhook URL, Teams URL or Slack URL. **Test** sends a test message.
+3. Promote a release. A dialog opens: select lists, review the preview, confirm. Or click **Don't notify anyone**.
+4. The result is shown for each recipient. The **Notify…** button on the production release lets you send again.
 
 Each email address gets its own email, so no customer sees the others.
 
@@ -133,7 +141,7 @@ Details, Teams and Slack setup, payloads, troubleshooting: [docs/notifications.m
 
 ## Edit log
 
-Once signed in, click **Journal** in the form to see every change made to releases. The **Journal** button on a release shows its changes only.
+Once signed in, click **Edit log** in the form to see every change made to releases. The **Edit log** button on a release shows its changes only.
 
 ShipLog records creations, edits, deletions, and production releases retired by a new one. A deleted release keeps its full content in the log. The window shows the latest 200 entries; the file keeps them all.
 

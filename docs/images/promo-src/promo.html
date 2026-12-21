@@ -2,7 +2,8 @@
 <!-- Source des images docs/images/promo-en.png et promo-fr.png (1600x900).
      Régénérer (Chrome) : chrome --headless=new --allow-file-access-from-files --window-size=1600,900
        --screenshot=promo-en.png "file:///<chemin>/docs/images/promo-src/promo.html#en"   (puis #fr pour promo-fr.png)
-     interface.png : capture de la démo (npm run demo). -->
+     interface-en.png, interface-fr.png : captures 1400x1000 de la démo dans chaque langue
+       (npm run demo -- --lang en, puis npm run demo ; bouton EN ou FR de l'interface). -->
 <html><head><meta charset="utf-8">
 <style>
   html,body{margin:0;width:1600px;height:900px;overflow:hidden}
@@ -40,11 +41,12 @@
   </div>
   <div class="win">
     <div class="bar"><span class="dot" style="background:#ff5f57"></span><span class="dot" style="background:#febc2e"></span><span class="dot" style="background:#28c840"></span><span class="url">releases.example.com</span></div>
-    <img class="shot" src="../interface.png" alt="">
+    <img class="shot" id="shot" alt="">
   </div>
   <div class="fade"></div>
 <script>
   const fr = location.hash === "#fr";
+  document.getElementById("shot").src = fr ? "../interface-fr.png" : "../interface-en.png";
   document.getElementById("tag").innerHTML = fr
     ? "Sachez <b>exactement</b> ce qui tourne en prod."
     : "Know <b>exactly</b> what's running in production.";

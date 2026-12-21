@@ -21,6 +21,12 @@ Les changements s'appliquent à tout le monde. Les autres navigateurs ouverts le
 
 On peut toujours ajouter d'autres composants dans le formulaire.
 
+## Langue
+
+L'interface existe en français et en anglais. Elle suit la langue du navigateur. Les boutons **FR** / **EN**, en haut à droite, la changent, et le navigateur retient ce choix.
+
+La langue des notifications ne dépend pas de l'interface, car elles peuvent partir chez des clients. Elle se choisit dans **Paramètres**, **Langue des messages envoyés**. Par défaut : français.
+
 ## Apparence
 
 | Réglage | Rôle | Contraintes |
@@ -97,6 +103,7 @@ Pour chaque environnement, y compris personnalisé :
   "composants": ["nimbus-api", "nimbus-web", "postgresql"],
   "couleur": "#7c3aed",
   "logo": "",
+  "langue": "en",
   "numerotation": { "release": "{AAAA}.{MM}.{N}{ENV}", "version": "1.0.0" },
   "environnements": [
     { "id": "dev", "libelle": "dev", "suffixe": "-dev" },
@@ -108,6 +115,7 @@ Pour chaque environnement, y compris personnalisé :
 ```
 
 - `logo` vaut `/api/logo?v=<horodatage>` après l'import d'une image. Le paramètre `v` force le rechargement.
+- `langue` est la langue des messages envoyés : `fr` ou `en`. Si elle manque, `fr` est utilisé.
 - `maj` est la date de dernière modification, renseignée par le serveur.
 - Les champs inconnus sont ignorés. Les espaces autour des textes sont retirés. La couleur est mise en minuscules.
 - Si le fichier est illisible ou invalide au démarrage, le serveur refuse de démarrer. Il ne l'écrase pas.
@@ -149,4 +157,6 @@ curl -s -b cj -X PUT -H "Content-Type: application/json" -d @settings.json http:
 
 - `server.js` : la variable `settings` contient les réglages validés. `envIds()` donne les identifiants d'environnements, `envLabel(id)` leur libellé. La validation est dans `validSettings()`.
 - `public/app.js` : la variable `S` contient les réglages. `applySettings()` les applique à la page. `envLabel`, `nextNum`, `suggest` et `tplShape` gèrent libellés et numérotation.
+- `public/i18n.js` : traductions. La clé est le texte français. Dans le code, écrire le texte en français dans `tr("…")`, puis ajouter l'anglais dans ce fichier. `test/i18n.test.js` échoue si une traduction manque.
+- Les erreurs de l'API suivent l'en-tête `Accept-Language` de la requête. Sans lui, elles sont en français.
 - Le serveur injecte le nom du produit dans `<title>` et la couleur dans `<style id="theme">`. Le titre de `public/index.html` doit donc rester exactement `<title>Releases</title>`.

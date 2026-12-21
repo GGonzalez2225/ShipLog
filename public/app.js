@@ -1,17 +1,22 @@
 "use strict";
 {
 const $ = id => document.getElementById(id);
+// Langue de l'interface : choix mémorisé dans ce navigateur, sinon langue du navigateur (voir i18n.js).
+let lang = I18N.pickLang((navigator.languages || [navigator.language]).join(","));
+try { const l = localStorage.getItem("shiplog_lang"); if (I18N.LANGS.includes(l)) lang = l; } catch { /* stockage bloqué */ }
+const tr = (key, ...args) => I18N.trIn(lang, key, ...args);
+const trn = (n, un, plusieurs, ...args) => I18N.trnIn(lang, n, un, plusieurs, ...args);
 // Réglages du produit (GET /api/settings) : nom, composants par défaut, couleur, logo, numérotation, environnements.
 // Repli minimal si le serveur ne répond pas ; jamais de nom de produit en dur.
 let S = {
-  produit: "", composants: [], couleur: "#2563eb", logo: "",
+  produit: "", composants: [], couleur: "#2563eb", logo: "", langue: "fr",
   numerotation: { release: "{AAAA}.{MM}.{N}{ENV}", version: "" },
   environnements: [{ id: "dev", libelle: "dev", suffixe: "-dev" }, { id: "prod", libelle: "prod", suffixe: "" }],
 };
 const RETIREE = "retirée"; // statut spécial : ancienne prod, hors environnements configurés
 const ENV_REQUIS = ["dev", "prod"];
-const envLabel = id => id === RETIREE ? RETIREE : (S.environnements.find(e => e.id === id) || { libelle: id }).libelle;
-const promoteLabel = () => "Mettre en " + envLabel("prod");
+const envLabel = id => id === RETIREE ? tr("retirée") : (S.environnements.find(e => e.id === id) || { libelle: id }).libelle;
+const promoteLabel = () => tr("Mettre en {0}", envLabel("prod"));
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 let rels = [], editing = null, editBase = null /* release telle qu'à l'ouverture du formulaire */, dirty = false, authed = false, loaded = false, forceSame = false;
 // Patchnotes existantes, une par composant et version (le contenu est chargé à l'ouverture).
@@ -23,19 +28,19 @@ const pnUrl = (c, v) => "/api/patchnotes/" + encodeURIComponent(c) + "/" + encod
 async function api(method, url, body) {
   const res = await fetch(url, {
     method,
-    headers: body ? { "Content-Type": "application/json" } : {},
+    headers: { "Accept-Language": lang, ...(body ? { "Content-Type": "application/json" } : {}) }, // erreurs du serveur dans la même langue
     body: body ? JSON.stringify(body) : undefined,
     credentials: "same-origin",
   });
   let data = null;
   try { data = await res.json(); } catch { /* corps vide */ }
-  if (!res.ok) { const e = new Error((data && data.error) || "Erreur " + res.status); e.status = res.status; e.data = data; throw e; }
+  if (!res.ok) { const e = new Error((data && data.error) || tr("Erreur {0}", res.status)); e.status = res.status; e.data = data; throw e; }
   return data;
 }
 
 // ---------- utilitaires ----------
 const today = () => { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
-const fmtDate = s => { if (!s) return ""; const [y, m, d] = String(s).split("-"); return d + "/" + m + "/" + y; };
+const fmtDate = s => I18N.fmtDate(lang, s);
 const sorted = () => [...rels].sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")) || String(b.release).localeCompare(String(a.release), "fr", { numeric: true }));
 // Environnement d'une release : une release « retirée » est une ancienne prod.
 const envOf = statut => statut === "retirée" ? "prod" : statut;
@@ -82,9 +87,9 @@ async function copyText(txt) {
 // ---------- rendu ----------
 function renderProd() {
   const p = sorted().find(r => r.statut === "prod");
-  $("prodNum").textContent = p ? (S.produit + " " + (p.version || "?")).trim() : "Aucune";
-  $("prodRel").textContent = p ? "Release " + p.release : "";
-  $("prodMeta").textContent = p ? "Depuis le " + fmtDate(p.date) : (rels.length ? "Aucune release au statut prod." : "Aucune release saisie pour l'instant.");
+  $("prodNum").textContent = p ? (S.produit + " " + (p.version || "?")).trim() : tr("Aucune");
+  $("prodRel").textContent = p ? tr("Release {0}", p.release) : "";
+  $("prodMeta").textContent = p ? tr("Depuis le {0}", fmtDate(p.date)) : rels.length ? tr("Aucune release au statut prod.") : tr("Aucune release saisie pour l'instant.");
   $("prodChips").innerHTML = p ? Object.entries(p.composants || {}).map(([k, v]) => {
     const inner = `${esc(k)} <b class="mono">${esc(v)}</b>`;
     return noteIdx.has(nk(k, v)) || authed ? noteBtn("chip", k, v, inner, "") : `<span class="chip">${inner}</span>`;
@@ -93,19 +98,19 @@ function renderProd() {
 // Étiquette de composant cliquable : affiche la patchnote, ou propose d'en importer une si on est connecté.
 function noteBtn(cls, k, v, inner, tip) {
   const has = noteIdx.has(nk(k, v));
-  const title = [tip, has ? "Cliquer pour lire la patchnote" : "Cliquer pour importer une patchnote"].filter(Boolean).join(" · ");
-  return `<button type="button" class="${cls}${has ? " hasnote" : ""}" data-a="note" data-c="${esc(k)}" data-v="${esc(v)}" title="${esc(title)}">${inner}${has ? '<span class="pn" aria-label="patchnote disponible">note</span>' : ""}</button>`;
+  const title = [tip, has ? tr("Cliquer pour lire la patchnote") : tr("Cliquer pour importer une patchnote")].filter(Boolean).join(" · ");
+  return `<button type="button" class="${cls}${has ? " hasnote" : ""}" data-a="note" data-c="${esc(k)}" data-v="${esc(v)}" title="${esc(title)}">${inner}${has ? `<span class="pn" aria-label="${esc(tr("patchnote disponible"))}">note</span>` : ""}</button>`;
 }
 function renderList() {
   const q = $("q").value.trim().toLowerCase(), fs = $("fst").value, all = sorted();
   // Recherche hors champ technique « maj » (sinon « 2026 » ou « 10: » trouvent toutes les releases).
   const vis = all.filter(r => (!fs || r.statut === fs) && (!q || JSON.stringify({ ...r, maj: undefined }).toLowerCase().includes(q)));
-  if (!rels.length) { $("list").innerHTML = '<div class="empty">Aucune release pour l\'instant.</div>'; return; }
-  if (!vis.length) { $("list").innerHTML = '<div class="empty">Aucune release ne correspond au filtre.</div>'; return; }
+  if (!rels.length) { $("list").innerHTML = `<div class="empty">${esc(tr("Aucune release pour l'instant."))}</div>`; return; }
+  if (!vis.length) { $("list").innerHTML = `<div class="empty">${esc(tr("Aucune release ne correspond au filtre."))}</div>`; return; }
   $("list").innerHTML = vis.map(r => {
     const prev = prevSameEnv(all, r), pc = prev ? prev.composants || {} : null;
     const comps = Object.entries(r.composants || {}).map(([k, v]) => {
-      const chg = pc && pc[k] !== v, tip = chg ? "Avant : " + (pc[k] ?? "absent") : "";
+      const chg = pc && pc[k] !== v, tip = chg ? tr("Avant : {0}", pc[k] ?? tr("absent")) : "";
       const inner = `<span>${esc(k)}</span><span class="v">${esc(v)}</span>`;
       if (noteIdx.has(nk(k, v)) || authed) return noteBtn("comp" + (chg ? " chg" : ""), k, v, inner, tip);
       return `<div class="comp${chg ? " chg" : ""}" title="${esc(tip)}">${inner}</div>`;
@@ -114,11 +119,11 @@ function renderList() {
     // « Mettre en prod » depuis tout environnement autre que prod (dev, staging ou environnement personnalisé).
     const promote = authed && r.statut !== "prod" && r.statut !== RETIREE ? `<button class="btn" data-a="promote" data-id="${id}">${esc(promoteLabel())}</button>` : "";
     // « Notifier… » : (re)prévenir les listes pour la release en prod (par exemple après un envoi en échec).
-    const notif = authed && r.statut === "prod" ? `<button data-a="notify" data-id="${id}">Notifier…</button>` : "";
-    const edit = authed ? `${promote}${notif}<button data-a="edit" data-id="${id}">Modifier</button><button data-a="dup" data-id="${id}">Partir de celle-ci</button><button data-a="journal" data-id="${id}">Journal</button><button data-a="del" data-id="${id}" data-maj="${esc(r.maj)}">Supprimer</button>` : "";
-    return `<article class="rel${r.statut === "prod" ? " isprod" : ""}"><div class="rhead"><span class="rnum">${esc((S.produit + " " + (r.version || "?")).trim())}</span>${prev && prev.version !== r.version ? '<span class="st up">nouvelle version</span>' : ""}<span class="mono">${id}</span><span class="st ${esc(r.statut)}">${esc(envLabel(r.statut))}</span><span class="date">${esc(fmtDate(r.date))}</span></div>
+    const notif = authed && r.statut === "prod" ? `<button data-a="notify" data-id="${id}">${esc(tr("Notifier…"))}</button>` : "";
+    const edit = authed ? `${promote}${notif}<button data-a="edit" data-id="${id}">${esc(tr("Modifier"))}</button><button data-a="dup" data-id="${id}">${esc(tr("Partir de celle-ci"))}</button><button data-a="journal" data-id="${id}">${esc(tr("Journal"))}</button><button data-a="del" data-id="${id}" data-maj="${esc(r.maj)}">${esc(tr("Supprimer"))}</button>` : "";
+    return `<article class="rel${r.statut === "prod" ? " isprod" : ""}"><div class="rhead"><span class="rnum">${esc((S.produit + " " + (r.version || "?")).trim())}</span>${prev && prev.version !== r.version ? `<span class="st up">${esc(tr("nouvelle version"))}</span>` : ""}<span class="mono">${id}</span><span class="st ${esc(r.statut)}">${esc(envLabel(r.statut))}</span><span class="date">${esc(fmtDate(r.date))}</span></div>
       <div class="comps">${comps}</div>${r.notes ? `<p class="notes">${esc(r.notes)}</p>` : ""}
-      <div class="acts"><button data-a="copy" data-id="${id}">Copier le YAML</button>${edit}</div></article>`;
+      <div class="acts"><button data-a="copy" data-id="${id}">${esc(tr("Copier le YAML"))}</button>${edit}</div></article>`;
   }).join("");
 }
 function render() { renderProd(); renderList(); }
@@ -127,13 +132,15 @@ function setAuth(v) { authed = v; if (!v) NT = null; /* listes (adresses, URL se
 // ---------- formulaire ----------
 function crow(name = "", ver = "") {
   const d = document.createElement("div"); d.className = "crow";
-  d.innerHTML = `<input class="in cn" aria-label="Composant" placeholder="composant" value="${esc(name)}"><input class="in mono cv" aria-label="Version" placeholder="1.0.0" value="${esc(ver)}"><button type="button" aria-label="Retirer ce composant">×</button>`;
+  d.innerHTML = `<input class="in cn" aria-label="${esc(tr("Composant"))}" placeholder="${esc(tr("composant"))}" value="${esc(name)}"><input class="in mono cv" aria-label="${esc(tr("Version"))}" placeholder="1.0.0" value="${esc(ver)}"><button type="button" aria-label="${esc(tr("Retirer ce composant"))}">×</button>`;
   d.querySelector("button").onclick = () => { d.remove(); dirty = true; forceSame = false; };
   $("crows").appendChild(d);
 }
+const formTitle = () => { $("ftitle").textContent = editing ? tr("Modifier {0}", editing) : tr("Nouvelle release"); };
+const statusHint = () => { $("sthint").textContent = tr("Choisir un statut charge les versions de la dernière release ayant ce statut.") + " " + prodHint(); };
 function fillForm(r, asNew) {
   editing = asNew ? null : r.release; editBase = asNew ? null : r; $("reload").hidden = true;
-  $("ftitle").textContent = editing ? "Modifier " + editing : "Nouvelle release";
+  formTitle();
   $("fnum").value = asNew ? nextNum("dev") : r.release; $("fnum").disabled = !!editing;
   $("fdate").value = asNew ? today() : r.date; $("fver").value = r.version || "";
   $("fst2").value = asNew ? "dev" : r.statut; $("fnotes").value = asNew ? "" : (r.notes || "");
@@ -142,9 +149,9 @@ function fillForm(r, asNew) {
   names.forEach(k => crow(k, c[k] || ""));
   if (!names.length) crow();
   $("ferr").textContent = ""; dirty = !asNew; forceSame = false;
-  $("sthint").textContent = "Choisir un statut charge les versions de la dernière release ayant ce statut. " + prodHint();
+  statusHint();
 }
-const prodHint = () => "Passer une release en " + envLabel("prod") + " retire la précédente.";
+const prodHint = () => tr("Passer une release en {0} retire la précédente.", envLabel("prod"));
 // Historique vide : composants par défaut et version suggérée des réglages.
 function blank() { const all = sorted(), last = all.find(r => r.statut === "dev") || all[0]; fillForm(last || { version: S.numerotation.version, composants: Object.fromEntries(S.composants.map(k => [k, ""])) }, true); }
 
@@ -152,26 +159,26 @@ async function save(e) {
   e.preventDefault();
   const err = m => { $("ferr").textContent = m; };
   const num = $("fnum").value.trim();
-  if (!num) return err("Indique un numéro de release.");
-  if (!editing && rels.some(r => r.release === num)) return err("La release " + num + " existe déjà : modifie-la ou crée " + nextNum($("fst2").value) + ".");
-  const ver = $("fver").value.trim(); if (!ver) return err("Indique la version " + S.produit + ".");
-  if (!$("fdate").value) return err("Indique une date.");
+  if (!num) return err(tr("Indique un numéro de release."));
+  if (!editing && rels.some(r => r.release === num)) return err(tr("La release {0} existe déjà : modifie-la ou crée {1}.", num, nextNum($("fst2").value)));
+  const ver = $("fver").value.trim(); if (!ver) return err(tr("Indique la version {0}.", S.produit));
+  if (!$("fdate").value) return err(tr("Indique une date."));
   const comp = {};
   for (const row of $("crows").children) {
     const n = row.querySelector(".cn").value.trim(), v = row.querySelector(".cv").value.trim();
     if (!n && !v) continue;
-    if (!n) return err("Un composant sans nom a la version " + v + ".");
-    if (!v) return err("Indique la version de " + n + ".");
-    if (comp[n]) return err(n + " apparaît deux fois.");
+    if (!n) return err(tr("Un composant sans nom a la version {0}.", v));
+    if (!v) return err(tr("Indique la version de {0}.", n));
+    if (comp[n]) return err(tr("{0} apparaît deux fois.", n));
     comp[n] = v;
   }
-  if (!Object.keys(comp).length) return err("Ajoute au moins un composant.");
+  if (!Object.keys(comp).length) return err(tr("Ajoute au moins un composant."));
   const r = { release: num, version: ver, date: $("fdate").value, statut: $("fst2").value, composants: comp, notes: $("fnotes").value.trim() };
   // Release identique à la précédente du même environnement : rien ne change, on demande confirmation (second clic).
   const ref = !editing && sorted().find(x => envOf(x.statut) === envOf(r.statut));
   if (ref && sameContent(ref, r) && !forceSame) {
     forceSame = true;
-    return err("Identique à la release " + ref.release + " (même version " + S.produit + ", mêmes composants) : rien ne change. Clique à nouveau sur Enregistrer pour la créer quand même.");
+    return err(tr("Identique à la release {0} (même version {1}, mêmes composants) : rien ne change. Clique à nouveau sur Enregistrer pour la créer quand même.", ref.release, S.produit));
   }
   forceSame = false;
   // Passage en prod (création, ou modification d'une release qui n'était pas en prod) : on proposera de notifier.
@@ -179,10 +186,10 @@ async function save(e) {
   $("save").disabled = true; err("");
   try {
     await api("PUT", "/api/releases/" + encodeURIComponent(num), { ...r, create: !editing, base: editBase ? editBase.maj : undefined });
-    dirty = false; await load(); blank(); toast("Release " + num + " enregistrée");
+    dirty = false; await load(); blank(); toast(tr("Release {0} enregistrée", num));
     if (r.statut === "prod" && !wasProd) offerNotify(num);
   } catch (x) {
-    if (x.status === 401) { setAuth(false); $("lerr").textContent = "Session expirée : reconnecte-toi."; }
+    if (x.status === 401) { setAuth(false); $("lerr").textContent = tr("Session expirée : reconnecte-toi."); }
     else if (x.data && x.data.conflit) err(conflictText(x));
     else err(x.message);
   } finally { $("save").disabled = false; }
@@ -193,7 +200,7 @@ async function save(e) {
 function conflictText(x) {
   const now = x.data.actuelle, diff = now ? changes(editBase, now).map(changeText).join(" ; ") : "";
   editBase = now; $("reload").hidden = !now; load();
-  return x.message + (diff ? " Changements : " + diff + "." : "") + " Ta saisie est conservée. Clique à nouveau sur Enregistrer pour " + (now ? "remplacer cette version, ou recharge-la." : "recréer la release.");
+  return x.message + (diff ? " " + tr("Changements : {0}.", diff) : "") + " " + (now ? tr("Ta saisie est conservée. Clique à nouveau sur Enregistrer pour remplacer cette version, ou recharge-la.") : tr("Ta saisie est conservée. Clique à nouveau sur Enregistrer pour recréer la release."));
 }
 
 // Confirmation en deux clics : le premier arme le bouton pendant 3 s.
@@ -208,11 +215,11 @@ function armed(b, label, initial) {
 const sameContent = (a, b) => a.version === b.version && JSON.stringify(Object.entries(a.composants || {}).sort()) === JSON.stringify(Object.entries(b.composants || {}).sort());
 async function promote(r, b) {
   const cur = rels.find(x => x.statut === "prod");
-  if (cur && sameContent(cur, r)) { b.textContent = promoteLabel(); return toast("Déjà en " + envLabel("prod") + " : la release " + cur.release + " a le même contenu."); }
+  if (cur && sameContent(cur, r)) { b.textContent = promoteLabel(); return toast(tr("Déjà en {0} : la release {1} a le même contenu.", envLabel("prod"), cur.release)); }
   const num = nextNum("prod");
   b.disabled = true; // évite une double création pendant la requête
-  const p = { release: num, version: r.version, date: today(), statut: "prod", composants: { ...r.composants }, notes: "Mise en prod de la release " + r.release + "." };
-  try { await api("PUT", "/api/releases/" + encodeURIComponent(num), { ...p, create: true }); await load(); toast("Release " + num + " créée en " + envLabel("prod") + " depuis " + r.release); offerNotify(num); }
+  const p = { release: num, version: r.version, date: today(), statut: "prod", composants: { ...r.composants }, notes: I18N.trIn(S.langue, "Mise en prod de la release {0}.", r.release) };
+  try { await api("PUT", "/api/releases/" + encodeURIComponent(num), { ...p, create: true }); await load(); toast(tr("Release {0} créée en {1} depuis {2}", num, envLabel("prod"), r.release)); offerNotify(num); }
   catch (x) { if (x.status === 401) setAuth(false); toast(x.message); b.disabled = false; b.textContent = promoteLabel(); }
 }
 async function act(e) {
@@ -221,14 +228,14 @@ async function act(e) {
   const r = rels.find(x => x.release === b.dataset.id); if (!r) return;
   const a = b.dataset.a;
   if (a === "notify") return openSend(r.release, false);
-  if (a === "promote") { if (armed(b, "Confirmer : " + promoteLabel().toLowerCase(), promoteLabel())) await promote(r, b); return; }
+  if (a === "promote") { if (armed(b, tr("Confirmer : {0}", promoteLabel().toLowerCase()), promoteLabel())) await promote(r, b); return; }
   if (a === "journal") return openJournal(r.release);
-  if (a === "copy") { toast(await copyText(yaml(r)) ? "YAML copié" : "Copie impossible depuis ce navigateur"); }
+  if (a === "copy") { toast(await copyText(yaml(r)) ? tr("YAML copié") : tr("Copie impossible depuis ce navigateur")); }
   if (a === "edit") { fillForm(r, false); $("f").scrollIntoView({ behavior: "smooth", block: "start" }); }
   if (a === "dup") { fillForm(r, true); dirty = true; $("crows").innerHTML = ""; Object.entries(r.composants || {}).forEach(([k, v]) => crow(k, v)); $("f").scrollIntoView({ behavior: "smooth", block: "start" }); }
   if (a === "del") {
-    if (!armed(b, "Confirmer la suppression", "Supprimer")) return;
-    try { await api("DELETE", "/api/releases/" + encodeURIComponent(r.release) + "?base=" + encodeURIComponent(b.dataset.maj)); await load(); toast("Release " + r.release + " supprimée"); }
+    if (!armed(b, tr("Confirmer la suppression"), tr("Supprimer"))) return;
+    try { await api("DELETE", "/api/releases/" + encodeURIComponent(r.release) + "?base=" + encodeURIComponent(b.dataset.maj)); await load(); toast(tr("Release {0} supprimée", r.release)); }
     catch (x) { if (x.status === 401) setAuth(false); else if (x.status === 409) await load(); toast(x.message); }
   }
 }
@@ -245,7 +252,7 @@ async function load() {
     loaded = true; if (!pending) render();
     if (!editing && !dirty) blank();
   } catch {
-    if (!loaded) { $("prodMeta").textContent = "Serveur injoignable."; $("list").innerHTML = '<div class="empty">Impossible de charger les releases.</div>'; }
+    if (!loaded) { $("prodMeta").textContent = tr("Serveur injoignable."); $("list").innerHTML = `<div class="empty">${esc(tr("Impossible de charger les releases."))}</div>`; }
   }
 }
 
@@ -253,10 +260,10 @@ $("fst2").addEventListener("change", () => {
   if (editing) return;
   const s = $("fst2").value, src = sorted().find(r => r.statut === s);
   $("fnum").value = nextNum(s);
-  if (!src) { $("sthint").textContent = "Aucune release au statut " + envLabel(s) + " dans l'historique : valeurs inchangées."; return; }
+  if (!src) { $("sthint").textContent = tr("Aucune release au statut {0} dans l'historique : valeurs inchangées.", envLabel(s)); return; }
   $("fver").value = src.version || ""; $("crows").innerHTML = "";
   Object.entries(src.composants || {}).forEach(([k, v]) => crow(k, v));
-  $("sthint").textContent = "Versions chargées depuis la release " + src.release + " (" + envLabel(s) + "). " + prodHint();
+  $("sthint").textContent = tr("Versions chargées depuis la release {0} ({1}).", src.release, envLabel(s)) + " " + prodHint();
 });
 $("f").addEventListener("input", () => { dirty = true; forceSame = false; });
 $("f").addEventListener("submit", save);
@@ -266,34 +273,35 @@ $("reload").onclick = () => { if (editBase) fillForm(editBase, false); };
 $("list").addEventListener("click", act);
 
 // ---------- journal des modifications ----------
-const ACTIONS = { creation: "Création", modification: "Modification", retrait: "Retrait", suppression: "Suppression" };
-// Différences entre deux états d'une release : [{ champ, de, a }], null si absent.
+const actionLabel = a => ({ creation: tr("Création"), modification: tr("Modification"), retrait: tr("Retrait"), suppression: tr("Suppression") }[a] || a);
+// Différences entre deux états d'une release : [{ champ, de, a }], null si absent ; champ « c:<nom> » pour un composant.
 function changes(avant, apres) {
-  const flat = r => r ? [["version " + S.produit, r.version], ["date", fmtDate(r.date)], ["statut", envLabel(r.statut)], ...Object.entries(r.composants || {}).map(([k, v]) => ["composant " + k, v]), ["notes", r.notes]] : [];
+  const flat = r => r ? [["version", r.version], ["date", fmtDate(r.date)], ["statut", envLabel(r.statut)], ...Object.entries(r.composants || {}).map(([k, v]) => ["c:" + k, v]), ["notes", r.notes]] : [];
   const de = new Map(flat(avant)), a = new Map(flat(apres));
   return [...new Set([...de.keys(), ...a.keys()])].map(champ => ({ champ, de: de.get(champ) || null, a: a.get(champ) || null })).filter(c => c.de !== c.a);
 }
-const changeText = c => c.champ + " : " + (c.de && c.a ? c.de + " → " + c.a : c.a ? "ajout de « " + c.a + " »" : "retrait de « " + c.de + " »");
+const fieldLabel = c => c.startsWith("c:") ? tr("composant {0}", c.slice(2)) : ({ version: tr("version {0}", S.produit), date: tr("date"), statut: tr("statut"), notes: tr("notes") })[c];
+const changeText = c => c.de && c.a ? tr("{0} : {1}", fieldLabel(c.champ), c.de + " → " + c.a) : c.a ? tr("{0} : ajout de « {1} »", fieldLabel(c.champ), c.a) : tr("{0} : retrait de « {1} »", fieldLabel(c.champ), c.de);
 // Création et suppression : contenu complet (utile pour ressaisir une release supprimée) ; sinon, les différences.
 function journalDetail(e) {
-  if (!e.avant || !e.apres) return changes(null, e.avant || e.apres).map(c => c.champ.replace(/^composant /, "") + " : " + c.a).join("\n");
-  return changes(e.avant, e.apres).map(changeText).join("\n") || "Aucun changement de contenu";
+  if (!e.avant || !e.apres) return changes(null, e.avant || e.apres).map(c => tr("{0} : {1}", c.champ.startsWith("c:") ? c.champ.slice(2) : fieldLabel(c.champ), c.a)).join("\n");
+  return changes(e.avant, e.apres).map(changeText).join("\n") || tr("Aucun changement de contenu");
 }
 let jrnRel = null;
 async function openJournal(release) {
   jrnRel = release;
-  $("jrntitle").textContent = release ? "Journal de " + release : "Journal des modifications";
-  $("jrnbody").innerHTML = '<p class="hint">Chargement…</p>'; $("jrnerr").textContent = "";
+  $("jrntitle").textContent = release ? tr("Journal de {0}", release) : tr("Journal des modifications");
+  $("jrnbody").innerHTML = `<p class="hint">${esc(tr("Chargement…"))}</p>`; $("jrnerr").textContent = "";
   if (!$("jrn").open) $("jrn").showModal();
   try {
     const j = await api("GET", "/api/journal" + (release ? "?release=" + encodeURIComponent(release) : ""));
     if (jrnRel !== release) return; // un autre journal a été ouvert entre-temps
-    $("jrnbody").innerHTML = j.entrees.length ? `<table class="tbl"><thead><tr><th>Date</th><th>Action</th>${release ? "" : "<th>Release</th>"}<th>Détail</th></tr></thead><tbody>${j.entrees.map(e =>
-      `<tr><td>${esc(new Date(e.date).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" }))}</td><td>${esc(ACTIONS[e.action] || e.action)}${e.cause ? "<br>remplacée par " + esc(e.cause) : ""}</td>${release ? "" : '<td class="mono">' + esc(e.release) + "</td>"}<td class="jd">${esc(journalDetail(e))}</td></tr>`).join("")}</tbody></table>${j.total > j.entrees.length ? '<p class="hint">' + j.entrees.length + " entrées les plus récentes sur " + j.total + ".</p>" : ""}`
-      : '<p class="hint">Aucune modification enregistrée.</p>';
+    $("jrnbody").innerHTML = j.entrees.length ? `<table class="tbl"><thead><tr><th>${esc(tr("Date"))}</th><th>${esc(tr("Action"))}</th>${release ? "" : `<th>${esc(tr("Release"))}</th>`}<th>${esc(tr("Détail"))}</th></tr></thead><tbody>${j.entrees.map(e =>
+      `<tr><td>${esc(fmtStamp(e.date))}</td><td>${esc(actionLabel(e.action))}${e.cause ? "<br>" + esc(tr("remplacée par {0}", e.cause)) : ""}</td>${release ? "" : '<td class="mono">' + esc(e.release) + "</td>"}<td class="jd">${esc(journalDetail(e))}</td></tr>`).join("")}</tbody></table>${j.total > j.entrees.length ? `<p class="hint">${esc(tr("{0} entrées les plus récentes sur {1}.", j.entrees.length, j.total))}</p>` : ""}`
+      : `<p class="hint">${esc(tr("Aucune modification enregistrée."))}</p>`;
   } catch (x) {
     $("jrnbody").innerHTML = "";
-    if (x.status === 401) { $("jrn").close(); setAuth(false); $("lerr").textContent = "Session expirée : reconnecte-toi."; } else $("jrnerr").textContent = x.message;
+    if (x.status === 401) { $("jrn").close(); setAuth(false); $("lerr").textContent = tr("Session expirée : reconnecte-toi."); } else $("jrnerr").textContent = x.message;
   }
 }
 $("openjrn").onclick = () => openJournal(null);
@@ -307,17 +315,17 @@ async function openNote(c, v) {
   const has = noteIdx.has(nk(c, v));
   $("pntitle").textContent = c + " " + v;
   $("pnmeta").textContent = ""; $("pnerr").textContent = "";
-  $("pnacts").hidden = !authed; $("pndel").hidden = !has; $("pndel").textContent = "Supprimer la patchnote";
-  $("pnup").textContent = has ? "Remplacer par un fichier .md" : "Importer un fichier .md";
-  $("pnbody").innerHTML = has ? '<p class="hint">Chargement…</p>'
-    : '<p class="hint">Aucune patchnote pour cette version.' + (authed ? " Importe un fichier Markdown (.md) : elle s'affichera dans toutes les releases qui contiennent " + esc(c + " " + v) + "." : "") + "</p>";
+  $("pnacts").hidden = !authed; $("pndel").hidden = !has; $("pndel").textContent = tr("Supprimer la patchnote");
+  $("pnup").textContent = has ? tr("Remplacer par un fichier .md") : tr("Importer un fichier .md");
+  $("pnbody").innerHTML = has ? `<p class="hint">${esc(tr("Chargement…"))}</p>`
+    : `<p class="hint">${esc(tr("Aucune patchnote pour cette version."))}${authed ? " " + esc(tr("Importe un fichier Markdown (.md) : elle s'affichera dans toutes les releases qui contiennent {0}.", c + " " + v)) : ""}</p>`;
   if (!$("pn").open) $("pn").showModal();
   if (!has) return;
   try {
     const n = await api("GET", pnUrl(c, v));
     if (!noteCur || noteCur.c !== c || noteCur.v !== v) return; // une autre patchnote a été ouverte entre-temps
     $("pnbody").innerHTML = md(n.markdown); // md() échappe tout le texte saisi
-    $("pnmeta").textContent = "Mise à jour le " + fmtDate(String(n.maj).slice(0, 10));
+    $("pnmeta").textContent = tr("Mise à jour le {0}", fmtDate(String(n.maj).slice(0, 10)));
   } catch (x) { $("pnbody").innerHTML = '<p class="err">' + esc(x.message) + "</p>"; }
 }
 async function noteChanged(msg) { const { c, v } = noteCur; await load(); await openNote(c, v); toast(msg); }
@@ -326,23 +334,23 @@ $("pnup").onclick = () => $("pnfile").click();
 $("pnfile").onchange = async () => {
   const f = $("pnfile").files[0]; $("pnfile").value = "";
   if (!f || !noteCur) return;
-  if (!/\.(md|markdown|txt)$/i.test(f.name)) { $("pnerr").textContent = "Fichier Markdown attendu (.md)."; return; }
-  if (f.size > 200 * 1024) { $("pnerr").textContent = "Fichier trop volumineux (200 Ko max)."; return; }
+  if (!/\.(md|markdown|txt)$/i.test(f.name)) { $("pnerr").textContent = tr("Fichier Markdown attendu (.md)."); return; }
+  if (f.size > 200 * 1024) { $("pnerr").textContent = tr("Fichier trop volumineux (200 Ko max)."); return; }
   $("pnup").disabled = true;
-  try { await api("PUT", pnUrl(noteCur.c, noteCur.v), { markdown: await f.text() }); await noteChanged("Patchnote enregistrée"); }
+  try { await api("PUT", pnUrl(noteCur.c, noteCur.v), { markdown: await f.text() }); await noteChanged(tr("Patchnote enregistrée")); }
   catch (x) { noteFail(x); }
   finally { $("pnup").disabled = false; }
 };
 $("pndel").onclick = async () => {
   const b = $("pndel");
-  if (!noteCur || !armed(b, "Confirmer la suppression", "Supprimer la patchnote")) return;
-  try { await api("DELETE", pnUrl(noteCur.c, noteCur.v)); await noteChanged("Patchnote supprimée"); }
+  if (!noteCur || !armed(b, tr("Confirmer la suppression"), tr("Supprimer la patchnote"))) return;
+  try { await api("DELETE", pnUrl(noteCur.c, noteCur.v)); await noteChanged(tr("Patchnote supprimée")); }
   catch (x) { noteFail(x); }
 };
 $("pnclose").onclick = () => $("pn").close();
 $("pn").addEventListener("click", e => { if (e.target === $("pn")) $("pn").close(); }); // clic sur le fond
 // URL absolue de l'API publique de la prod (voir docs/prod-api.md), à coller dans un dashboard.
-$("apiCopy").onclick = async () => toast(await copyText(location.origin + "/api/prod") ? "URL de l'API copiée" : "Copie impossible depuis ce navigateur");
+$("apiCopy").onclick = async () => toast(await copyText(location.origin + "/api/prod") ? tr("URL de l'API copiée") : tr("Copie impossible depuis ce navigateur"));
 $("prodChips").addEventListener("click", e => { const b = e.target.closest('button[data-a="note"]'); if (b) openNote(b.dataset.c, b.dataset.v); });
 $("q").addEventListener("input", renderList);
 $("fst").addEventListener("change", renderList);
@@ -363,7 +371,7 @@ function onColor(hex) {
   return 1.05 / (L + 0.05) >= (L + 0.05) / 0.0737 ? "#ffffff" : "#1d2b3a";
 }
 // Options d'une liste de statuts : environnements configurés (dans l'ordre) puis « retirée ».
-const statusOptions = () => [...S.environnements.map(e => [e.id, e.libelle]), [RETIREE, RETIREE]]
+const statusOptions = () => [...S.environnements.map(e => [e.id, e.libelle]), [RETIREE, envLabel(RETIREE)]]
   .map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join("");
 function applySettings(st) {
   S = st;
@@ -373,20 +381,20 @@ function applySettings(st) {
     document.documentElement.style.setProperty("--on", onColor(S.couleur));
   }
   const nom = S.produit;
-  document.title = ("Releases " + nom).trim();
-  $("htitle").textContent = ("Releases " + nom).trim();
-  $("hsub").textContent = "La version " + nom + " suit les apports ; la release fige la version exacte de chaque composant.";
-  $("fverlab").textContent = "Version " + nom;
+  document.title = tr("Releases {0}", nom).trim();
+  $("htitle").textContent = document.title;
+  $("hsub").textContent = tr("La version {0} suit les apports ; la release fige la version exacte de chaque composant.", nom);
+  $("fverlab").textContent = tr("Version {0}", nom);
   $("fver").placeholder = S.numerotation.version || "1.0.0";
   const logo = $("logo");
-  if (S.logo) { logo.src = S.logo; logo.alt = "Logo " + nom; logo.hidden = false; } else { logo.removeAttribute("src"); logo.hidden = true; }
+  if (S.logo) { logo.src = S.logo; logo.alt = tr("Logo {0}", nom); logo.hidden = false; } else { logo.removeAttribute("src"); logo.hidden = true; }
   const f1 = $("fst").value, f2 = $("fst2").value;
-  $("fst").innerHTML = '<option value="">Tous statuts</option>' + statusOptions();
+  $("fst").innerHTML = `<option value="">${esc(tr("Tous statuts"))}</option>` + statusOptions();
   $("fst2").innerHTML = statusOptions();
   $("fst").value = [...$("fst").options].some(o => o.value === f1) ? f1 : "";
   $("fst2").value = [...$("fst2").options].some(o => o.value === f2) ? f2 : "dev";
-  $("numhint").textContent = "Suggestion : " + S.environnements.map(e => tplShape(S.numerotation.release, e.suffixe) + " (" + e.libelle + ")").join(", ")
-    + ". Compteur séparé par environnement. Une nouvelle release à chaque changement de composant.";
+  $("numhint").textContent = tr("Suggestion : {0}. Compteur séparé par environnement. Une nouvelle release à chaque changement de composant.",
+    S.environnements.map(e => tplShape(S.numerotation.release, e.suffixe) + " (" + e.libelle + ")").join(", "));
   $("fnum").placeholder = nextNum("dev");
   if (loaded && !pending) render();
 }
@@ -399,26 +407,26 @@ function renderEnvs() {
   $("senvs").innerHTML = setEnvs.map((e, i) => {
     const req = e.existing && ENV_REQUIS.includes(e.id);
     return `<div class="erow" data-i="${i}">
-      <input class="in mono eid" aria-label="Identifiant" value="${esc(e.id)}" maxlength="30" placeholder="recette"${e.existing ? " readonly title=\"Identifiant stable : il ne change pas\"" : ""}>
-      <input class="in elib" aria-label="Libellé" value="${esc(e.libelle)}" maxlength="40" placeholder="Recette">
-      <input class="in mono esuf" aria-label="Suffixe" value="${esc(e.suffixe)}" maxlength="20" placeholder="(aucun)">
-      <button type="button" data-e="up" aria-label="Monter"${i === 0 ? " disabled" : ""}>↑</button>
-      <button type="button" data-e="down" aria-label="Descendre"${i === last ? " disabled" : ""}>↓</button>
-      <button type="button" data-e="del" aria-label="Supprimer"${req ? ' disabled title="Environnement obligatoire"' : ""}>×</button></div>`;
+      <input class="in mono eid" aria-label="${esc(tr("Identifiant"))}" value="${esc(e.id)}" maxlength="30" placeholder="${esc(tr("recette"))}"${e.existing ? ` readonly title="${esc(tr("Identifiant stable : il ne change pas"))}"` : ""}>
+      <input class="in elib" aria-label="${esc(tr("Libellé"))}" value="${esc(e.libelle)}" maxlength="40" placeholder="${esc(tr("Recette"))}">
+      <input class="in mono esuf" aria-label="${esc(tr("Suffixe"))}" value="${esc(e.suffixe)}" maxlength="20" placeholder="${esc(tr("(aucun)"))}">
+      <button type="button" data-e="up" aria-label="${esc(tr("Monter"))}"${i === 0 ? " disabled" : ""}>↑</button>
+      <button type="button" data-e="down" aria-label="${esc(tr("Descendre"))}"${i === last ? " disabled" : ""}>↓</button>
+      <button type="button" data-e="del" aria-label="${esc(tr("Supprimer"))}"${req ? ` disabled title="${esc(tr("Environnement obligatoire"))}"` : ""}>×</button></div>`;
   }).join("");
   tplPreview();
 }
 function tplPreview() {
   const tpl = $("stpl").value;
-  if (tpl.split("{N}").length !== 2) { $("stplprev").textContent = "Le gabarit doit contenir {N} exactement une fois."; return; }
-  $("stplprev").textContent = "Prochains numéros suggérés : " + setEnvs.map(e => suggest(tpl, e.suffixe) + " (" + (e.libelle || e.id) + ")").join(", ") + ".";
+  if (tpl.split("{N}").length !== 2) { $("stplprev").textContent = tr("Le gabarit doit contenir {N} exactement une fois."); return; }
+  $("stplprev").textContent = tr("Prochains numéros suggérés : {0}.", setEnvs.map(e => suggest(tpl, e.suffixe) + " (" + (e.libelle || e.id) + ")").join(", "));
 }
 function logoPreview() {
   const v = $("slogo").value.trim(), img = $("slogoprev");
   if (/^(https:\/\/|\/(?!\/))/.test(v)) { img.src = v; img.hidden = false; } else { img.removeAttribute("src"); img.hidden = true; }
 }
 function openSettings() {
-  $("sprod").value = S.produit; $("scomp").value = S.composants.join("\n");
+  $("sprod").value = S.produit; $("slang").value = S.langue; $("scomp").value = S.composants.join("\n");
   $("scol").value = S.couleur; $("scoltxt").textContent = S.couleur;
   $("slogo").value = S.logo; logoPreview();
   $("stpl").value = S.numerotation.release; $("sver").value = S.numerotation.version;
@@ -427,7 +435,7 @@ function openSettings() {
   $("set").showModal();
 }
 function settingsFail(x) {
-  if (x.status === 401) { setAuth(false); $("set").close(); $("lerr").textContent = "Session expirée : reconnecte-toi."; return; }
+  if (x.status === 401) { setAuth(false); $("set").close(); $("lerr").textContent = tr("Session expirée : reconnecte-toi."); return; }
   $("serr").textContent = x.message;
 }
 $("openset").onclick = openSettings;
@@ -450,7 +458,7 @@ $("senvs").addEventListener("click", e => {
   if (b.dataset.e === "del") {
     // Vérification anticipée (le serveur refuse de toute façon) : un environnement utilisé ne peut pas disparaître.
     const n = x.existing ? rels.filter(r => r.statut === x.id).length : 0;
-    if (n) { $("serr").textContent = "Impossible de supprimer « " + x.libelle + " » : " + n + " release" + (n > 1 ? "s l'utilisent" : " l'utilise") + " encore."; return; }
+    if (n) { $("serr").textContent = trn(n, "Impossible de supprimer « {0} » : {1} release l'utilise encore.", "Impossible de supprimer « {0} » : {1} releases l'utilisent encore.", x.libelle, n); return; }
     setEnvs.splice(i, 1);
   }
   renderEnvs();
@@ -461,17 +469,17 @@ $("sf").addEventListener("submit", async e => {
   const body = {
     produit: $("sprod").value.trim(),
     composants: $("scomp").value.split(/\r?\n/).map(x => x.trim()).filter(Boolean),
-    couleur: $("scol").value, logo: $("slogo").value.trim(),
+    couleur: $("scol").value, logo: $("slogo").value.trim(), langue: $("slang").value,
     numerotation: { release: $("stpl").value.trim(), version: $("sver").value.trim() },
     environnements: setEnvs.map(({ id, libelle, suffixe }) => ({ id, libelle, suffixe })),
   };
-  if (!body.produit) { $("serr").textContent = "Indique le nom du produit."; return; }
+  if (!body.produit) { $("serr").textContent = tr("Indique le nom du produit."); return; }
   $("ssave").disabled = true; $("serr").textContent = "";
   try {
     applySettings(await api("PUT", "/api/settings", body));
     $("set").close();
     if (!editing && !dirty) blank();
-    toast("Paramètres enregistrés");
+    toast(tr("Paramètres enregistrés"));
   } catch (x) { settingsFail(x); }
   finally { $("ssave").disabled = false; }
 });
@@ -480,28 +488,28 @@ $("slogoup").onclick = () => $("slogofile").click();
 $("slogofile").onchange = async () => {
   const f = $("slogofile").files[0]; $("slogofile").value = "";
   if (!f) return;
-  if (!/^image\/(png|jpeg|webp)$/.test(f.type)) { $("serr").textContent = "Image PNG, JPEG ou WebP attendue (SVG refusé)."; return; }
-  if (f.size > 200 * 1024) { $("serr").textContent = "Image trop volumineuse (200 Ko max)."; return; }
+  if (!/^image\/(png|jpeg|webp)$/.test(f.type)) { $("serr").textContent = tr("Image PNG, JPEG ou WebP attendue (SVG refusé)."); return; }
+  if (f.size > 200 * 1024) { $("serr").textContent = tr("Image trop volumineuse (200 Ko max)."); return; }
   $("slogoup").disabled = true; $("serr").textContent = "";
   try {
     const data = await new Promise((ok, ko) => { const fr = new FileReader(); fr.onload = () => ok(String(fr.result).split(",")[1] || ""); fr.onerror = ko; fr.readAsDataURL(f); });
     const st = await api("PUT", "/api/logo", { data });
-    applySettings(st); $("slogo").value = st.logo; logoPreview(); toast("Logo importé");
+    applySettings(st); $("slogo").value = st.logo; logoPreview(); toast(tr("Logo importé"));
   } catch (x) { settingsFail(x); }
   finally { $("slogoup").disabled = false; }
 };
 $("slogodel").onclick = async () => {
   // Image importée : supprimée sur le serveur ; URL : simplement effacée (prise en compte à l'enregistrement).
   if (S.logo.startsWith("/api/logo") && $("slogo").value.trim() === S.logo) {
-    try { applySettings(await api("DELETE", "/api/logo")); toast("Logo retiré"); } catch (x) { return settingsFail(x); }
+    try { applySettings(await api("DELETE", "/api/logo")); toast(tr("Logo retiré")); } catch (x) { return settingsFail(x); }
   }
   $("slogo").value = ""; logoPreview();
 };
 
 // ---------- notifications (listes de destinataires, envoi confirmé) ----------
 // Réservé aux personnes connectées : les listes contiennent des adresses de clients et des URL de webhook (secrets).
-const TYPES = [["email", "E-mail"], ["webhook", "Webhook"], ["teams", "Teams"], ["slack", "Slack"]];
-const typeLabel = t => (TYPES.find(x => x[0] === t) || [t, t])[1];
+const TYPES = ["email", "webhook", "teams", "slack"];
+const typeLabel = t => ({ email: tr("E-mail"), webhook: "Webhook", teams: "Teams", slack: "Slack" }[t] || t);
 // URL de webhook masquée à l'affichage (même règle que le serveur) : origine, début du chemin, 4 derniers caractères.
 function maskUrl(v) {
   try { const u = new URL(v), rest = u.pathname + u.search; return u.origin + (rest.length > 14 ? rest.slice(0, 8) + "…" + rest.slice(-4) : "/…"); } catch { return "…"; }
@@ -510,43 +518,43 @@ const maskDest = d => d.type === "email" ? d.valeur : maskUrl(d.valeur);
 let NT = null; // { listes, historique, email, lienPublic }
 async function loadNotif() { NT = await api("GET", "/api/notifications"); return NT; }
 function notifFail(x, errId) {
-  if (x.status === 401) { setAuth(false); $("ntf").close(); $("snd").close(); $("lerr").textContent = "Session expirée : reconnecte-toi."; return; }
+  if (x.status === 401) { setAuth(false); $("ntf").close(); $("snd").close(); $("lerr").textContent = tr("Session expirée : reconnecte-toi."); return; }
   $(errId).textContent = x.message;
 }
-const fmtStamp = iso => { const d = new Date(iso); return isNaN(d) ? "" : d.toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" }); };
+const fmtStamp = iso => { const d = new Date(iso); return isNaN(d) ? "" : lang === "en" ? d.toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" }) : d.toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" }); };
 const summary = l => {
   const n = {}; for (const d of l.destinataires) n[d.type] = (n[d.type] || 0) + 1;
-  return TYPES.filter(([t]) => n[t]).map(([t, lab]) => n[t] + " " + (t === "email" ? "e-mail" + (n[t] > 1 ? "s" : "") : lab)).join(", ") || "aucun destinataire";
+  return TYPES.filter(t => n[t]).map(t => t === "email" ? trn(n[t], "{0} e-mail", "{0} e-mails") : n[t] + " " + typeLabel(t)).join(", ") || tr("aucun destinataire");
 };
 // Tableau des résultats d'envoi (un par destinataire).
-const resultsTable = rs => `<table class="tbl"><thead><tr><th>Résultat</th><th>Canal</th><th>Destinataire</th><th>Détail</th></tr></thead><tbody>${rs.map(r =>
-  `<tr><td class="${r.ok ? "ok" : "ko"}">${r.ok ? "Envoyé" : "Échec"}</td><td>${esc(typeLabel(r.type))}</td><td>${esc(r.libelle ? r.libelle + " · " : "")}<span class="mono">${esc(r.destinataire)}</span>${r.listes && r.listes.length ? '<br><span class="hint">' + esc(r.listes.join(", ")) + "</span>" : ""}</td><td>${esc(r.message)}</td></tr>`).join("")}</tbody></table>`;
+const resultsTable = rs => `<table class="tbl"><thead><tr>${[tr("Résultat"), tr("Canal"), tr("Destinataire"), tr("Détail")].map(h => `<th>${esc(h)}</th>`).join("")}</tr></thead><tbody>${rs.map(r =>
+  `<tr><td class="${r.ok ? "ok" : "ko"}">${esc(r.ok ? tr("Envoyé") : tr("Échec"))}</td><td>${esc(typeLabel(r.type))}</td><td>${esc(r.libelle ? r.libelle + " · " : "")}<span class="mono">${esc(r.destinataire)}</span>${r.listes && r.listes.length ? '<br><span class="hint">' + esc(r.listes.join(", ")) + "</span>" : ""}</td><td>${esc(r.message)}</td></tr>`).join("")}</tbody></table>`;
 
 // --- fenêtre Notifications : gestion des listes ---
 let ntfEdit = null; // { id|null, rows: [{ type, valeur, libelle, saved }] }
 function renderNtf() {
-  $("ntfsmtp").textContent = NT.email ? "Envoi d'e-mails : configuré sur le serveur." : "Envoi d'e-mails : non configuré (variables SMTP_* du serveur). Webhooks, Teams et Slack fonctionnent sans.";
+  $("ntfsmtp").textContent = NT.email ? tr("Envoi d'e-mails : configuré sur le serveur.") : tr("Envoi d'e-mails : non configuré (variables SMTP_* du serveur). Webhooks, Teams et Slack fonctionnent sans.");
   $("ntflists").innerHTML = NT.listes.length ? NT.listes.map(l => `<div class="ncard"><b>${esc(l.nom)}</b><p class="hint">${esc(summary(l))}</p>
-    <div class="acts"><button type="button" data-l="edit" data-id="${esc(l.id)}">Modifier</button><button type="button" data-l="del" data-id="${esc(l.id)}">Supprimer</button></div></div>`).join("")
-    : '<div class="empty" style="margin-bottom:10px">Aucune liste pour l\'instant.</div>';
-  $("ntfhist").innerHTML = NT.historique.length ? `<table class="tbl"><thead><tr><th>Date</th><th>Release</th><th>Listes</th><th>Envoyés</th><th>Échecs</th></tr></thead><tbody>${NT.historique.slice(0, 15).map(h =>
+    <div class="acts"><button type="button" data-l="edit" data-id="${esc(l.id)}">${esc(tr("Modifier"))}</button><button type="button" data-l="del" data-id="${esc(l.id)}">${esc(tr("Supprimer"))}</button></div></div>`).join("")
+    : `<div class="empty" style="margin-bottom:10px">${esc(tr("Aucune liste pour l'instant."))}</div>`;
+  $("ntfhist").innerHTML = NT.historique.length ? `<table class="tbl"><thead><tr>${[tr("Date"), tr("Release"), tr("Listes"), tr("Envoyés"), tr("Échecs")].map(h => `<th>${esc(h)}</th>`).join("")}</tr></thead><tbody>${NT.historique.slice(0, 15).map(h =>
     `<tr><td>${esc(fmtStamp(h.date))}</td><td class="mono">${esc(h.release)}</td><td>${esc((h.listes || []).join(", "))}</td><td>${esc(h.succes)}</td><td class="${h.echecs ? "ko" : ""}">${esc(h.echecs)}</td></tr>`).join("")}</tbody></table>`
-    : '<p class="hint">Aucun envoi pour l\'instant.</p>';
+    : `<p class="hint">${esc(tr("Aucun envoi pour l'instant."))}</p>`;
 }
 function renderRows() {
   $("ntfrows").innerHTML = ntfEdit.rows.map((d, i) => {
     const locked = d.saved && d.type !== "email"; // URL secrète : affichée masquée, non modifiable
     return `<div class="drow" data-i="${i}">
-      <select class="in dt" aria-label="Type"${locked ? " disabled" : ""}>${TYPES.map(([t, lab]) => `<option value="${t}"${t === d.type ? " selected" : ""}>${esc(lab)}</option>`).join("")}</select>
-      <input class="in mono dv" aria-label="Adresse ou URL" maxlength="2048" value="${esc(locked ? maskUrl(d.valeur) : d.valeur)}" placeholder="${d.type === "email" ? "prenom.nom@example.com" : "https://…"}"${locked ? " readonly" : ""}>
-      <input class="in dl" aria-label="Libellé" maxlength="60" value="${esc(d.libelle)}" placeholder="Libellé (facultatif)">
-      <button type="button" data-r="test" title="Envoyer un message de test à ce destinataire">Tester</button>
-      <button type="button" data-r="del" aria-label="Retirer ce destinataire">×</button></div>`;
-  }).join("") || '<p class="hint">Aucun destinataire.</p>';
+      <select class="in dt" aria-label="${esc(tr("Type"))}"${locked ? " disabled" : ""}>${TYPES.map(t => `<option value="${t}"${t === d.type ? " selected" : ""}>${esc(typeLabel(t))}</option>`).join("")}</select>
+      <input class="in mono dv" aria-label="${esc(tr("Adresse ou URL"))}" maxlength="2048" value="${esc(locked ? maskUrl(d.valeur) : d.valeur)}" placeholder="${d.type === "email" ? esc(tr("prenom.nom@example.com")) : "https://…"}"${locked ? " readonly" : ""}>
+      <input class="in dl" aria-label="${esc(tr("Libellé"))}" maxlength="60" value="${esc(d.libelle)}" placeholder="${esc(tr("Libellé (facultatif)"))}">
+      <button type="button" data-r="test" title="${esc(tr("Envoyer un message de test à ce destinataire"))}">${esc(tr("Tester"))}</button>
+      <button type="button" data-r="del" aria-label="${esc(tr("Retirer ce destinataire"))}">×</button></div>`;
+  }).join("") || `<p class="hint">${esc(tr("Aucun destinataire."))}</p>`;
 }
 function editList(l) {
   ntfEdit = { id: l ? l.id : null, rows: l ? l.destinataires.map(d => ({ ...d, saved: true })) : [{ type: "email", valeur: "", libelle: "", saved: false }] };
-  $("ntfedtitle").textContent = l ? "Modifier « " + l.nom + " »" : "Nouvelle liste";
+  $("ntfedtitle").textContent = l ? tr("Modifier « {0} »", l.nom) : tr("Nouvelle liste");
   $("ntfname").value = l ? l.nom : ""; $("ntferr").textContent = "";
   $("ntfedit").hidden = false; $("ntfadd").hidden = true;
   renderRows(); $("ntfname").focus();
@@ -577,25 +585,25 @@ $("ntfrows").addEventListener("click", async e => {
   const b = e.target.closest("button[data-r]"); if (!b) return;
   const i = +b.closest(".drow").dataset.i, d = ntfEdit.rows[i];
   if (b.dataset.r === "del") { ntfEdit.rows.splice(i, 1); renderRows(); return; }
-  if (!d.valeur.trim()) { $("ntferr").textContent = "Indique d'abord l'adresse ou l'URL."; return; }
-  b.disabled = true; b.textContent = "Envoi…"; $("ntferr").textContent = "";
+  if (!d.valeur.trim()) { $("ntferr").textContent = tr("Indique d'abord l'adresse ou l'URL."); return; }
+  b.disabled = true; b.textContent = tr("Envoi…"); $("ntferr").textContent = "";
   try {
     const r = await api("POST", "/api/notifications/tester", { type: d.type, valeur: d.valeur.trim(), libelle: d.libelle.trim() });
-    $("ntferr").textContent = (r.ok ? "Test envoyé à " : "Échec du test pour ") + maskDest({ type: d.type, valeur: d.valeur.trim() }) + " : " + r.message;
-    if (r.ok) toast("Message de test envoyé");
+    $("ntferr").textContent = r.ok ? tr("Test envoyé à {0} : {1}", maskDest({ type: d.type, valeur: d.valeur.trim() }), r.message) : tr("Échec du test pour {0} : {1}", maskDest({ type: d.type, valeur: d.valeur.trim() }), r.message);
+    if (r.ok) toast(tr("Message de test envoyé"));
   } catch (x) { notifFail(x, "ntferr"); }
-  finally { b.disabled = false; b.textContent = "Tester"; }
+  finally { b.disabled = false; b.textContent = tr("Tester"); }
 });
 $("ntfedit").addEventListener("submit", async e => {
   e.preventDefault();
   const nom = $("ntfname").value.trim();
-  if (!nom) { $("ntferr").textContent = "Indique le nom de la liste."; return; }
+  if (!nom) { $("ntferr").textContent = tr("Indique le nom de la liste."); return; }
   const destinataires = ntfEdit.rows.filter(d => d.valeur.trim()).map(d => ({ type: d.type, valeur: d.valeur.trim(), libelle: d.libelle.trim() }));
   $("ntfsave").disabled = true; $("ntferr").textContent = "";
   try {
     if (ntfEdit.id) await api("PUT", "/api/notifications/listes/" + encodeURIComponent(ntfEdit.id), { nom, destinataires });
     else await api("POST", "/api/notifications/listes", { nom, destinataires });
-    closeEdit(); await loadNotif(); renderNtf(); toast("Liste « " + nom + " » enregistrée");
+    closeEdit(); await loadNotif(); renderNtf(); toast(tr("Liste « {0} » enregistrée", nom));
   } catch (x) { notifFail(x, "ntferr"); }
   finally { $("ntfsave").disabled = false; }
 });
@@ -603,8 +611,8 @@ $("ntflists").addEventListener("click", async e => {
   const b = e.target.closest("button[data-l]"); if (!b) return;
   const l = NT.listes.find(x => x.id === b.dataset.id); if (!l) return;
   if (b.dataset.l === "edit") return editList(l);
-  if (!armed(b, "Confirmer la suppression", "Supprimer")) return;
-  try { await api("DELETE", "/api/notifications/listes/" + encodeURIComponent(l.id)); if (ntfEdit && ntfEdit.id === l.id) closeEdit(); await loadNotif(); renderNtf(); toast("Liste « " + l.nom + " » supprimée"); }
+  if (!armed(b, tr("Confirmer la suppression"), tr("Supprimer"))) return;
+  try { await api("DELETE", "/api/notifications/listes/" + encodeURIComponent(l.id)); if (ntfEdit && ntfEdit.id === l.id) closeEdit(); await loadNotif(); renderNtf(); toast(tr("Liste « {0} » supprimée", l.nom)); }
   catch (x) { notifFail(x, "ntferr"); }
 });
 
@@ -619,15 +627,15 @@ async function openSend(release, afterPromote) {
   const r = rels.find(x => x.release === release); if (!r) return;
   try { if (!afterPromote || !NT) await loadNotif(); } catch (x) { return notifFail(x, "lerr"); }
   sndRel = release; sndHtml = "";
-  $("sndintro").textContent = (afterPromote ? "La release " + release + " est maintenant en " + envLabel("prod") + ". " : "Release " + release + " (" + (S.produit + " " + r.version).trim() + "). ")
-    + "Choisis les listes à prévenir, vérifie le message, puis confirme l'envoi. Rien ne part sans confirmation.";
+  $("sndintro").textContent = (afterPromote ? tr("La release {0} est maintenant en {1}.", release, envLabel("prod")) : tr("Release {0} ({1}).", release, (S.produit + " " + r.version).trim()))
+    + " " + tr("Choisis les listes à prévenir, vérifie le message, puis confirme l'envoi. Rien ne part sans confirmation.");
   $("sndchoose").hidden = false; $("sndres").hidden = true; $("sndres").innerHTML = ""; $("snderr").textContent = "";
   $("sndlists").innerHTML = NT.listes.length ? NT.listes.map(l => `<label class="chk"><input type="checkbox" value="${esc(l.id)}"${l.destinataires.length ? "" : " disabled"}> <span><b>${esc(l.nom)}</b> <span class="hint">${esc(summary(l))}</span></span></label>`).join("")
-    : '<p class="hint">Aucune liste de destinataires : crée-en dans la fenêtre Notifications.</p>';
-  $("sndwarn").textContent = NT.email ? "" : "L'envoi d'e-mails n'est pas configuré sur le serveur : les adresses e-mail seront en échec.";
-  $("sndgo").hidden = false; $("sndgo").disabled = true; $("sndgo").textContent = "Envoyer";
-  $("sndnone").textContent = "Ne notifier personne";
-  $("sndsubj").textContent = ""; $("sndpre").textContent = "Chargement de l'aperçu…"; previewTab(false);
+    : `<p class="hint">${esc(tr("Aucune liste de destinataires : crée-en dans la fenêtre Notifications."))}</p>`;
+  $("sndwarn").textContent = NT.email ? "" : tr("L'envoi d'e-mails n'est pas configuré sur le serveur : les adresses e-mail seront en échec.");
+  $("sndgo").hidden = false; $("sndgo").disabled = true; $("sndgo").textContent = tr("Envoyer");
+  $("sndnone").textContent = tr("Ne notifier personne");
+  $("sndsubj").textContent = ""; $("sndpre").textContent = tr("Chargement de l'aperçu…"); previewTab(false);
   if (!$("snd").open) $("snd").showModal();
   try {
     const p = await api("POST", "/api/notifications/apercu", { release });
@@ -642,7 +650,7 @@ function previewTab(html) {
   if (html) $("sndframe").srcdoc = sndHtml;
 }
 const checkedLists = () => [...$("sndlists").querySelectorAll("input:checked")].map(i => i.value);
-$("sndlists").addEventListener("change", () => { $("sndgo").disabled = !checkedLists().length; if (pending === $("sndgo")) pending = null; $("sndgo").textContent = "Envoyer"; });
+$("sndlists").addEventListener("change", () => { $("sndgo").disabled = !checkedLists().length; if (pending === $("sndgo")) pending = null; $("sndgo").textContent = tr("Envoyer"); });
 $("sndtabtxt").onclick = () => previewTab(false);
 $("sndtabhtml").onclick = () => previewTab(true);
 $("sndclose").onclick = $("sndnone").onclick = () => $("snd").close();
@@ -650,18 +658,42 @@ $("sndgo").onclick = async () => {
   const ids = checkedLists(); if (!ids.length) return;
   const n = NT.listes.filter(l => ids.includes(l.id)).reduce((a, l) => a + l.destinataires.length, 0);
   // Confirmation en deux clics, comme les autres actions irréversibles.
-  if (!armed($("sndgo"), "Confirmer l'envoi (" + n + " destinataire" + (n > 1 ? "s" : "") + ")", "Envoyer")) return;
-  $("sndgo").disabled = true; $("sndgo").textContent = "Envoi en cours…"; $("snderr").textContent = "";
+  if (!armed($("sndgo"), trn(n, "Confirmer l'envoi ({0} destinataire)", "Confirmer l'envoi ({0} destinataires)"), tr("Envoyer"))) return;
+  $("sndgo").disabled = true; $("sndgo").textContent = tr("Envoi en cours…"); $("snderr").textContent = "";
   try {
     const r = await api("POST", "/api/notifications/envoyer", { release: sndRel, listes: ids });
     $("sndchoose").hidden = true; $("sndres").hidden = false;
-    $("sndres").innerHTML = `<p><b>${esc(r.succes)}</b> envoi${r.succes > 1 ? "s" : ""} réussi${r.succes > 1 ? "s" : ""}, <b class="${r.echecs ? "ko" : ""}">${esc(r.echecs)}</b> échec${r.echecs > 1 ? "s" : ""}.${r.echecs ? " Corrige le destinataire puis renvoie avec le bouton « Notifier… » de la release." : ""}</p>` + resultsTable(r.resultats);
-    $("sndgo").hidden = true; $("sndnone").textContent = "Fermer";
-    toast(r.echecs ? "Envoi terminé avec " + r.echecs + " échec" + (r.echecs > 1 ? "s" : "") : "Notifications envoyées");
-  } catch (x) { notifFail(x, "snderr"); $("sndgo").disabled = false; $("sndgo").textContent = "Envoyer"; }
+    $("sndres").innerHTML = `<p><b>${esc(trn(r.succes, "{0} envoi réussi", "{0} envois réussis"))}, ${esc(trn(r.echecs, "{0} échec", "{0} échecs"))}.</b>${r.echecs ? " " + esc(tr("Corrige le destinataire puis renvoie avec le bouton « Notifier… » de la release.")) : ""}</p>` + resultsTable(r.resultats);
+    $("sndgo").hidden = true; $("sndnone").textContent = tr("Fermer");
+    toast(r.echecs ? trn(r.echecs, "Envoi terminé avec {0} échec", "Envoi terminé avec {0} échecs") : tr("Notifications envoyées"));
+  } catch (x) { notifFail(x, "snderr"); $("sndgo").disabled = false; $("sndgo").textContent = tr("Envoyer"); }
 };
 
+// ---------- langue ----------
+// Textes fixes de index.html : relevés une fois, avant tout rendu, puis traduits à chaque changement de langue.
+const statics = [];
+{
+  const add = (raw, set) => { const key = raw.trim(); if (I18N.has(key)) statics.push(() => set(raw.replace(key, () => tr(key)))); };
+  const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  while (walk.nextNode()) { const n = walk.currentNode; if (!/^(STYLE|SCRIPT)$/.test(n.parentNode.nodeName)) add(n.nodeValue, v => { n.nodeValue = v; }); }
+  for (const a of ["title", "placeholder", "aria-label", "alt"]) for (const el of document.body.querySelectorAll("[" + a + "]")) add(el.getAttribute(a), v => el.setAttribute(a, v));
+}
+function setLang(l) {
+  lang = l;
+  document.documentElement.lang = l;
+  for (const b of $("langs").children) b.setAttribute("aria-pressed", String(b.dataset.lang === l));
+  for (const f of statics) f();
+  applySettings(S); // libellés dépendant des réglages, puis bandeau et historique
+  formTitle(); statusHint(); $("ferr").textContent = ""; $("lerr").textContent = "";
+}
+$("langs").addEventListener("click", e => {
+  const b = e.target.closest("button[data-lang]"); if (!b) return;
+  try { localStorage.setItem("shiplog_lang", b.dataset.lang); } catch { /* stockage bloqué : choix valable pour cette page */ }
+  setLang(b.dataset.lang);
+});
+
 (async () => {
+  setLang(lang);
   try { applySettings(await api("GET", "/api/settings")); } catch { applySettings(S); }
   try { const me = await api("GET", "/api/me"); setAuth(!!me.authenticated); } catch { setAuth(false); }
   await load();

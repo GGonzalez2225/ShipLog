@@ -98,6 +98,8 @@ La prod précédente est la dernière release `prod` ou `retirée` avant celle-c
 
 S'il n'y a pas de prod précédente, rien n'est marqué comme changé et toutes les patchnotes disponibles sont jointes.
 
+Les messages sont en français ou en anglais, selon **Paramètres**, **Langue des messages envoyés** (français par défaut). La langue de la personne qui envoie n'a pas d'effet. Les patchnotes partent telles qu'elles ont été écrites.
+
 ### Exemple
 
 ```
@@ -314,6 +316,7 @@ Pour brancher un autre outil (n8n, Zapier, Power Automate, script maison).
 
 - `evenement` vaut `"test"` pour un message de test.
 - `changement` vaut `modifie`, `nouveau` ou `inchange`.
+- Les noms de champs et ces valeurs sont les mêmes dans toutes les langues. Seuls `sujet` et `texte` sont traduits.
 - `url` vaut `null` sans `PUBLIC_URL`.
 
 La requête n'est pas signée. Gardez l'URL secrète et ne déclenchez rien d'irréversible à sa seule réception.

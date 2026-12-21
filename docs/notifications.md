@@ -11,8 +11,6 @@ When a release goes to production, ShipLog can notify recipient lists:
 
 Nothing is sent automatically. A logged-in person picks the lists, reviews the message and confirms.
 
-The interface is in French. Labels from the interface are shown in bold, with a translation where useful.
-
 ## Contents
 
 1. [Usage](#usage)
@@ -29,19 +27,19 @@ The interface is in French. Labels from the interface are shown in bold, with a 
 ## Usage
 
 ```
-Promote ──► new release in production ──► "Notifier la mise en prod" dialog
+Promote ──► new release in production ──► "Announce the production release" dialog
                                             ├─ select the lists to notify
                                             ├─ review the preview (text or HTML email)
-                                            ├─ "Envoyer" (send), then "Confirmer l'envoi (N destinataires)" (confirm)
+                                            ├─ "Send", then "Confirm sending (N recipients)"
                                             │     └─► result for each recipient
-                                            └─ "Ne notifier personne" (notify no one): nothing is sent
+                                            └─ "Don't notify anyone": nothing is sent
 ```
 
 The dialog opens in three cases:
 
-- after **Mettre en prod** (promote);
+- after **Promote to prod**;
 - after saving a release with the prod status in the form;
-- with the **Notifier…** button of the production release, for example to send again after a failure.
+- with the **Notify…** button of the production release, for example to send again after a failure.
 
 In the first two cases, it opens only if at least one list exists.
 
@@ -50,15 +48,15 @@ Only the release in production can be notified. A former production release (sta
 Steps:
 
 1. Select one or more lists.
-2. Review the subject and message. The **E-mail HTML** tab shows the email as it will be received.
-3. Click **Envoyer**, then **Confirmer l'envoi** within 3 seconds.
+2. Review the subject and message. The **HTML email** tab shows the email as it will be received.
+3. Click **Send**, then **Confirm sending** within 3 seconds.
 4. Read the result: sent or failed, with details (SMTP server response, HTTP code or error).
 
 Only one send can run at a time on the server.
 
 ## Recipient lists
 
-Once logged in, the **Notifications** button (next to **Paramètres**) opens list management.
+Once logged in, the **Notifications** button (next to **Settings**) opens list management.
 
 A list has:
 
@@ -78,10 +76,10 @@ Each recipient has a type, a value and an optional label:
 
 Good to know:
 
-- **Tester** sends a test message to that recipient only. The subject starts with `[Test]`. Tests are not counted in the history.
+- **Test** sends a test message to that recipient only. The subject starts with `[Test]`. Tests are not counted in the history.
 - Webhook URLs are secrets: anyone who knows one can post to the channel. Once saved, they are masked and cannot be edited. To change one, remove the line and add a new one.
 - Someone in two selected lists gets only one message.
-- **Derniers envois** (recent sends) shows the history: date, release, lists, number of successes and failures.
+- **Recent sends** shows the history: date, release, lists, number of successes and failures.
 
 ## Message content
 
@@ -92,7 +90,7 @@ It contains:
 - the product name and version;
 - the release number and date;
 - the components and their versions;
-- changes since the previous production release: "mis à jour, précédemment 2.1.0" (updated, previously), "nouveau" (new), "retiré" (removed);
+- changes since the previous production release: "updated, previously 2.1.0", "new", "removed";
 - patch notes of new or changed components, 20,000 characters at most per component;
 - a link to ShipLog if `PUBLIC_URL` is set.
 
@@ -100,35 +98,35 @@ The previous production release is the last `prod` or `retirée` release before 
 
 If there is no previous production release, nothing is marked as changed and all available patch notes are included.
 
-Messages are written in French.
+Messages are in English or French, depending on **Settings**, **Language of sent messages** (French by default). The language of the person who sends does not matter. Patch notes are sent as they were written.
 
 ### Example
 
 ```
-Sujet : Mise en production : Nimbus 2.2.0 (release 2026.12.1)
+Subject: Released to production: Nimbus 2.2.0 (release 2026.12.1)
 
-Nimbus 2.2.0 est en production
+Nimbus 2.2.0 is in production
 
-La version Nimbus 2.2.0 a été mise en production le 02/12/2026 (release 2026.12.1).
+Nimbus 2.2.0 was released to production on 2 Dec 2026 (release 2026.12.1).
 
-Composants (* = changé depuis la précédente mise en production) :
-  * nimbus-api 2.1.1 (mis à jour, précédemment 2.1.0)
+Components (* = changed since the previous production release):
+  * nimbus-api 2.1.1 (updated, previously 2.1.0)
     nimbus-web 2.2
-  * nimbus-worker 1.6 (mis à jour, précédemment 1.5.1)
+  * nimbus-worker 1.6 (updated, previously 1.5.1)
     nimbus-mobile 3.2.0
     postgresql 17.2
 
------ Notes de version : nimbus-api 2.1.1 -----
+----- Release notes: nimbus-api 2.1.1 -----
 
 # Nimbus API 2.1.1
 
-## Nouveautés
-- Pagination des relevés
+## New
+- Paginated readings
 
-Releases en ligne : https://shiplog.example.com
+Releases online: https://shiplog.example.com
 
 --
-Message automatique, merci de ne pas y répondre.
+Automatic message, please do not reply.
 ```
 
 The HTML email contains the same information. Changed lines are highlighted. Patch notes are rendered by `public/markdown.js`, the same renderer as the interface.
@@ -238,7 +236,7 @@ Teams receives an Adaptive Card. Use the **Workflows** app:
 2. Choose the template "Post to a channel when a webhook request is received".
 3. Name the workflow, choose the team and channel, confirm.
 4. Copy the URL shown.
-5. In ShipLog: **Notifications**, list, type **Teams**, paste the URL, then **Tester**.
+5. In ShipLog: **Notifications**, list, type **Teams**, paste the URL, then **Test**.
 
 An "Incoming Webhook" connector URL (`https://….webhook.office.com/…`) also works.
 
@@ -253,10 +251,10 @@ Payload sent (abridged):
     "content": {
       "type": "AdaptiveCard", "version": "1.4",
       "body": [
-        { "type": "TextBlock", "text": "Nimbus 2.2.0 est en production", "weight": "Bolder", "size": "Large", "wrap": true },
-        { "type": "FactSet", "facts": [{ "title": "nimbus-api", "value": "2.1.1 (précédemment 2.1.0)" }] }
+        { "type": "TextBlock", "text": "Nimbus 2.2.0 is in production", "weight": "Bolder", "size": "Large", "wrap": true },
+        { "type": "FactSet", "facts": [{ "title": "nimbus-api", "value": "2.1.1 (previously 2.1.0)" }] }
       ],
-      "actions": [{ "type": "Action.OpenUrl", "title": "Voir les releases en ligne", "url": "https://shiplog.example.com" }]
+      "actions": [{ "type": "Action.OpenUrl", "title": "View releases online", "url": "https://shiplog.example.com" }]
     }
   }]
 }
@@ -270,17 +268,17 @@ Patch notes are included as an excerpt (1,500 characters per component).
 2. Open **Incoming Webhooks** and turn them on.
 3. Click **Add New Webhook to Workspace** and choose the channel.
 4. Copy the `https://hooks.slack.com/services/…` URL.
-5. In ShipLog: type **Slack**, paste the URL, then **Tester**.
+5. In ShipLog: type **Slack**, paste the URL, then **Test**.
 
 Payload sent (abridged):
 
 ```json
 {
-  "text": "Mise en production : Nimbus 2.2.0 (release 2026.12.1)",
+  "text": "Released to production: Nimbus 2.2.0 (release 2026.12.1)",
   "blocks": [
-    { "type": "header", "text": { "type": "plain_text", "text": "Nimbus 2.2.0 est en production" } },
-    { "type": "section", "text": { "type": "mrkdwn", "text": "*Composants*\n• *nimbus-api* `2.1.1` (précédemment `2.1.0`)\n• nimbus-web `2.2`" } },
-    { "type": "context", "elements": [{ "type": "mrkdwn", "text": "<https://shiplog.example.com|Voir les releases en ligne>" }] }
+    { "type": "header", "text": { "type": "plain_text", "text": "Nimbus 2.2.0 is in production" } },
+    { "type": "section", "text": { "type": "mrkdwn", "text": "*Components*\n• *nimbus-api* `2.1.1` (previously `2.1.0`)\n• nimbus-web `2.2`" } },
+    { "type": "context", "elements": [{ "type": "mrkdwn", "text": "<https://shiplog.example.com|View releases online>" }] }
   ]
 }
 ```
@@ -311,13 +309,14 @@ To connect another tool (n8n, Zapier, Power Automate, your own script).
   "composantsRetires": [{ "nom": "module-x", "versionPrecedente": "0.9" }],
   "patchnotes": [{ "composant": "nimbus-api", "version": "2.1.1", "markdown": "# Nimbus API 2.1.1\n…", "extrait": false }],
   "url": "https://shiplog.example.com",
-  "sujet": "Mise en production : Nimbus 2.2.0 (release 2026.12.1)",
-  "texte": "Nimbus 2.2.0 est en production\n\n…"
+  "sujet": "Released to production: Nimbus 2.2.0 (release 2026.12.1)",
+  "texte": "Nimbus 2.2.0 is in production\n\n…"
 }
 ```
 
 - `evenement` is `"test"` for a test message.
 - `changement` is `modifie` (changed), `nouveau` (new) or `inchange` (unchanged).
+- Field names and these values are the same in every language. Only `sujet` and `texte` are translated.
 - `url` is `null` without `PUBLIC_URL`.
 
 The request is not signed. Keep the URL secret and do not trigger anything irreversible on receipt alone.
@@ -345,16 +344,16 @@ Lists and history are stored in `data/notifications.json`:
   "listes": [
     {
       "id": "6f1c2a52-0d6b-4c55-9d0e-1a2b3c4d5e02",
-      "nom": "Clients",
+      "nom": "Customers",
       "destinataires": [
-        { "type": "email", "valeur": "contact@client-a.example.com", "libelle": "Client A" },
-        { "type": "webhook", "valeur": "https://webhook.example.com/releases", "libelle": "Portail client" }
+        { "type": "email", "valeur": "contact@client-a.example.com", "libelle": "Customer A" },
+        { "type": "webhook", "valeur": "https://webhook.example.com/releases", "libelle": "Customer portal" }
       ],
       "maj": "2026-12-02T09:00:00.000Z"
     }
   ],
   "historique": [
-    { "date": "2026-12-02T10:15:00.000Z", "release": "2026.12.1", "version": "2.2.0", "listes": ["Clients"], "succes": 3, "echecs": 0 }
+    { "date": "2026-12-02T10:15:00.000Z", "release": "2026.12.1", "version": "2.2.0", "listes": ["Customers"], "succes": 3, "echecs": 0 }
   ]
 }
 ```
@@ -407,7 +406,7 @@ It is off by default. It is not in `docker-compose.yml`. The server logs a warni
 
 ### Other limits
 
-- No automatic retry. After a failure, send again with **Notifier…**. It goes to all selected lists again.
+- No automatic retry. After a failure, send again with **Notify…**. It goes to all selected lists again.
 - Sending happens during the request: allow a few seconds for a few dozen recipients.
 - Email addresses with accents (SMTPUTF8) are not supported.
 - No unsubscribe link: remove the address from the list.
@@ -415,21 +414,19 @@ It is off by default. It is not in `docker-compose.yml`. The server logs a warni
 
 ## Troubleshooting
 
-Messages are shown in French, as in the interface.
-
 | Message or symptom | Likely cause | What to do |
 | --- | --- | --- |
-| "E-mail non configuré sur le serveur" | `SMTP_HOST` empty or configuration ignored | Set the variables, restart, read the warnings (`docker compose logs`) |
-| "Le serveur SMTP ne propose pas STARTTLS" | No TLS on this port | Use 587 or 465. For a trusted internal relay: `SMTP_REQUIRE_TLS=false` |
+| "Email is not configured on the server" | `SMTP_HOST` empty or configuration ignored | Set the variables, restart, read the warnings (`docker compose logs`) |
+| "The SMTP server does not offer STARTTLS" | No TLS on this port | Use 587 or 465. For a trusted internal relay: `SMTP_REQUIRE_TLS=false` |
 | Certificate error | Self-signed certificate or different name | Put the exact certificate name in `SMTP_HOST`. Internal relay: `SMTP_TLS_REJECT_UNAUTHORIZED=false` |
-| "Authentification refusé : 535" | Wrong credentials, SMTP AUTH disabled, app password required | Check the account with your provider |
-| "Destinataire refusé : 550" | Unknown address or external sending forbidden | Fix the address or the server configuration |
-| "Délai dépassé" (SMTP timeout) | Port blocked, wrong `SMTP_SECURE` | 465 with `SMTP_SECURE=true`, or 587 with `false`; check the firewall |
+| "Authentication refused: 535" | Wrong credentials, SMTP AUTH disabled, app password required | Check the account with your provider |
+| "Recipient refused: 550" | Unknown address or external sending forbidden | Fix the address or the server configuration |
+| "Timed out" (SMTP) | Port blocked, wrong `SMTP_SECURE` | 465 with `SMTP_SECURE=true`, or 587 with `false`; check the firewall |
 | Email accepted but never received | Spam filter, SPF/DKIM/DMARC | Check the spam folder and the sending domain's DNS |
-| "Seules les URL https:// sont acceptées" | `http://` URL | Use the `https://` URL given by the tool |
-| "adresse privée ou locale refusée" | The URL points to the internal network | Use a public URL |
+| "Only https:// URLs are accepted" | `http://` URL | Use the `https://` URL given by the tool |
+| "private or local address refused" | The URL points to the internal network | Use a public URL |
 | "HTTP 400" or "HTTP 404" (Teams) | Workflow deleted or incomplete URL | Recreate the workflow and copy the whole URL |
 | "HTTP 403" or "HTTP 404" (Slack) | Webhook revoked | Recreate the webhook |
-| "redirection non suivie" | The URL redirects elsewhere | Use the final URL |
-| "Un envoi est déjà en cours" | Another send is running | Wait for it to finish |
-| The dialog does not open after "Mettre en prod" | No list | Create a list, then use **Notifier…** |
+| "redirect not followed" | The URL redirects elsewhere | Use the final URL |
+| "A send is already running" | Another send is running | Wait for it to finish |
+| The dialog does not open after "Promote to prod" | No list | Create a list, then use **Notify…** |

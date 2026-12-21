@@ -25,6 +25,7 @@ Tout est paramétrable : nom du produit, composants, environnements, couleur, lo
 - **Notifications** à la mise en prod : e-mail, webhook, Teams, Slack. Toujours confirmées avant l'envoi.
 - **Journal des modifications** : chaque changement d'une release est enregistré, avec son contenu avant et après.
 - **Conflits d'édition détectés** : deux personnes ne peuvent pas écraser leurs changements sans le savoir.
+- Interface en **français et en anglais**.
 - **Zéro dépendance npm**, CSP stricte, sessions signées, protection contre le brute force.
 
 ## Notions clés
@@ -84,7 +85,7 @@ npm run demo
 
 Lance ShipLog sur http://localhost:3001 avec des données fictives (produit Nimbus, environnement personnalisé `recette`, releases, patchnotes, listes de notification). Mot de passe : `demo`. Les données sont régénérées à chaque lancement dans `demo-data/`. Les vraies données (`data/`) ne sont jamais touchées.
 
-Options : `node scripts/demo.js --no-start` (génère seulement), `--out <dossier>`, `--port <port>`. La variable `DEMO_PASSWORD` change le mot de passe.
+Options : `node scripts/demo.js --no-start` (génère seulement), `--out <dossier>`, `--port <port>`, `--lang en` (données en anglais). La variable `DEMO_PASSWORD` change le mot de passe.
 
 ## Configuration
 
@@ -112,11 +113,18 @@ Une fois connecté, cliquer sur **Paramètres** dans le formulaire de saisie. On
 - le nom du produit et les composants par défaut ;
 - la couleur principale et le logo ;
 - le gabarit du numéro de release et la première version du produit ;
-- les environnements (`dev` et `prod` sont obligatoires).
+- les environnements (`dev` et `prod` sont obligatoires) ;
+- la langue des notifications.
 
 Détails : [docs/fr/configuration.md](docs/fr/configuration.md).
 
 Le dossier `seed/` contient les réglages initiaux (l'exemple Nimbus) et une liste de releases vide, copiés au premier démarrage. Remplacez-les par les vôtres avant le premier démarrage, indiquez un autre dossier avec `SEED_DIR`, ou modifiez tout ensuite dans **Paramètres**.
+
+### Langue
+
+L'interface existe en français et en anglais. Elle suit la langue du navigateur. Les boutons **FR** / **EN**, en haut à droite, la changent, et le navigateur retient ce choix.
+
+La langue des notifications ne dépend pas de l'interface, car elles peuvent partir chez des clients. Elle se choisit dans **Paramètres**, **Langue des messages envoyés**. Par défaut : français.
 
 ## Notifications
 
