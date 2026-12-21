@@ -23,6 +23,8 @@ Tout est paramétrable : nom du produit, composants, environnements, couleur, lo
 - **Numéro de release suggéré** d'après un gabarit réglable (`2026.12.2`, `2026.12.3-dev`). Aucun format n'est imposé.
 - **API JSON publique** de la release en prod, pour les dashboards (Grafana, ThingsBoard…).
 - **Notifications** à la mise en prod : e-mail, webhook, Teams, Slack. Toujours confirmées avant l'envoi.
+- **Journal des modifications** : chaque changement d'une release est enregistré, avec son contenu avant et après.
+- **Conflits d'édition détectés** : deux personnes ne peuvent pas écraser leurs changements sans le savoir.
 - **Zéro dépendance npm**, CSP stricte, sessions signées, protection contre le brute force.
 
 ## Notions clés
@@ -129,6 +131,14 @@ Chaque adresse reçoit son propre e-mail : aucun client ne voit les autres.
 
 Détails, création des webhooks Teams et Slack, formats, dépannage : [docs/fr/notifications.md](docs/fr/notifications.md).
 
+## Journal des modifications
+
+Une fois connecté, cliquer sur **Journal** dans le formulaire pour voir tous les changements faits sur les releases. Le bouton **Journal** d'une release montre seulement les siens.
+
+ShipLog enregistre les créations, les modifications, les suppressions et le retrait d'une release prod remplacée par une autre. Le journal garde tout le contenu d'une release supprimée. La fenêtre montre les 200 dernières entrées ; le fichier les garde toutes.
+
+Si quelqu'un change une release pendant que vous la modifiez, ShipLog refuse l'enregistrement et montre ce qui a changé. Votre saisie est conservée. Vous pouvez alors remplacer la version actuelle ou la recharger.
+
 ## API de la prod
 
 `GET /api/prod` renvoie la release en prod au format JSON. Elle est publique, en lecture seule, avec CORS ouvert et cache par ETag.
@@ -149,6 +159,7 @@ Les données sont des fichiers JSON dans `DATA_DIR`, dans le volume Docker `ship
 | `patchnotes.json` | Patchnotes |
 | `settings.json` | Paramètres du produit |
 | `notifications.json` | Listes de destinataires et historique des envois. Contient des adresses de clients et des URL secrètes : à protéger. |
+| `journal.jsonl` | Journal des modifications, un objet JSON par ligne. Garde le contenu des releases supprimées. |
 | `logo` | Logo importé, s'il y en a un |
 
 Les fichiers sont écrits de façon atomique. C'est suffisant pour quelques centaines de releases et une petite équipe.
@@ -156,20 +167,24 @@ Les fichiers sont écrits de façon atomique. C'est suffisant pour quelques cent
 Sauvegarde :
 
 ```bash
-docker compose cp shiplog:/app/data/releases.json ./backup-releases.json
-docker compose cp shiplog:/app/data/patchnotes.json ./backup-patchnotes.json
-docker compose cp shiplog:/app/data/settings.json ./backup-settings.json
-docker compose cp shiplog:/app/data/notifications.json ./backup-notifications.json
+docker compose cp shiplog:/app/data ./backup
 ```
 
-Restauration : recopier le fichier au même chemin dans le conteneur, puis `docker compose restart`.
+Le dossier `./backup` ne doit pas déjà exister. Il contient des adresses de clients et des URL secrètes : à protéger.
+
+Restauration :
+
+```bash
+docker compose cp ./backup/. shiplog:/app/data
+docker compose restart
+```
 
 ## Sécurité
 
 À lire avant d'exposer le service.
 
 - **HTTPS obligatoire hors réseau local.** Sans HTTPS, le mot de passe circule en clair. Placer le service derrière un reverse proxy (Traefik, Nginx, Caddy, load balancer cloud) et mettre `COOKIE_SECURE=true`.
-- **Un seul mot de passe partagé.** ShipLog n'enregistre pas qui a modifié quoi. Changer le mot de passe quand une personne quitte l'équipe : après redémarrage, toutes les sessions ouvertes sont invalidées.
+- **Un seul mot de passe partagé.** Le journal enregistre ce qui a changé et quand, pas qui l'a fait. Changer le mot de passe quand une personne quitte l'équipe : après redémarrage, toutes les sessions ouvertes sont invalidées.
 - **Protection contre le brute force.** 5 échecs de connexion depuis une IP bloquent cette IP 15 minutes. Derrière un proxy, toutes les requêtes semblent venir du proxy : mettre `TRUST_PROXY=true`. Ne pas l'activer si le port du service est aussi joignable sans passer par le proxy : n'importe qui pourrait choisir son IP avec `X-Forwarded-For`.
 
 ## API
@@ -187,7 +202,7 @@ L'interface web utilise d'autres routes `/api/` en interne (releases, connexion,
 
 ```
 server.js          Serveur HTTP Node.js (API et fichiers statiques)
-lib/               Notifications : client SMTP, webhooks, routes /api/notifications
+lib/               Journal, et notifications (client SMTP, webhooks, routes)
 public/            Interface en HTML, CSS et JavaScript natifs
 seed/              Réglages et releases initiaux, copiés au premier démarrage
 docs/              Documentation détaillée (anglais ; français dans docs/fr/)

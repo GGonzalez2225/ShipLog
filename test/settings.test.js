@@ -238,7 +238,8 @@ test("suppression d'un environnement encore utilisé : refusée avec un message 
   const renomme = valid({ environnements: valid().environnements.map(e => e.id === "recette" ? { ...e, libelle: "Pré-prod" } : e) });
   assert.equal((await s.call("PUT", "/api/settings", renomme)).status, 200);
   // Une fois la release supprimée, l'environnement peut disparaître.
-  assert.equal((await s.call("DELETE", "/api/releases/2099.01.1-rec")).status, 200);
+  const { maj } = (await s.call("GET", "/api/releases")).json.find(r => r.release === "2099.01.1-rec");
+  assert.equal((await s.call("DELETE", "/api/releases/2099.01.1-rec?base=" + maj)).status, 200);
   assert.equal((await s.call("PUT", "/api/settings", sans)).status, 200);
   assert.equal((await s.call("PUT", "/api/settings", valid())).status, 200);
 });

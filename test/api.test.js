@@ -62,7 +62,7 @@ test("connexion puis création, doublon refusé, suppression", async () => {
   assert.equal(created.status, 201);
   const dup = await call("PUT", "/api/releases/2099.01.1", { ...rel("2099.01.1"), create: true });
   assert.equal(dup.status, 409);
-  const del = await call("DELETE", "/api/releases/2099.01.1");
+  const del = await call("DELETE", "/api/releases/2099.01.1?base=" + created.json.maj);
   assert.equal(del.status, 200);
 });
 

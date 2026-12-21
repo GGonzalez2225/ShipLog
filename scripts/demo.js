@@ -151,11 +151,23 @@ const notifications = {
   ],
 };
 
+// ---------- journal des modifications (un objet JSON par ligne) ----------
+const byNum = n => releases.find(r => r.release === n);
+const [old, cur, dev] = ["2026.11.2", "2026.12.1", "2026.12.2-dev"].map(byNum);
+const devAvant = { ...dev, composants: { ...dev.composants, "nimbus-mobile": "3.2.1" }, notes: "", maj: "2026-12-07T08:50:00.000Z" };
+const journal = [
+  { date: cur.maj, action: "retrait", release: old.release, avant: { ...old, statut: "prod" }, apres: old, cause: cur.release },
+  { date: cur.maj, action: "creation", release: cur.release, avant: null, apres: cur },
+  { date: devAvant.maj, action: "creation", release: dev.release, avant: null, apres: devAvant },
+  { date: dev.maj, action: "modification", release: dev.release, avant: devAvant, apres: dev },
+];
+
 fs.mkdirSync(OUT, { recursive: true });
 fs.writeFileSync(path.join(OUT, "releases.json"), JSON.stringify(releases, null, 2));
 fs.writeFileSync(path.join(OUT, "patchnotes.json"), JSON.stringify(notes, null, 2));
 fs.writeFileSync(path.join(OUT, "settings.json"), JSON.stringify(settings, null, 2));
 fs.writeFileSync(path.join(OUT, "notifications.json"), JSON.stringify(notifications, null, 2));
+fs.writeFileSync(path.join(OUT, "journal.jsonl"), journal.map(e => JSON.stringify(e) + "\n").join(""));
 fs.rmSync(path.join(OUT, "logo"), { force: true }); // logo importé pendant une démo précédente
 console.log(`[demo] ShipLog, produit fictif « ${settings.produit} » : ${releases.length} releases, ${notes.length} patchnotes et ${notifications.listes.length} listes de notification écrites dans ${OUT}`);
 

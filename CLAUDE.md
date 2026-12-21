@@ -85,13 +85,23 @@ Décisions prises (ne pas changer sans demander) :
 - E-mails en minuscules, ASCII uniquement, CR/LF refusés partout (pas d'injection d'en-tête).
 - `NOTIFY_ALLOW_INSECURE_LOCAL=true` : **réservée aux tests** (webhooks http et locaux). Jamais en production, absente de `docker-compose.yml`.
 
+## Journal et conflits d'édition
+
+- **Journal** : `data/journal.jsonl`, ajouts seuls, une entrée par ligne `{ date, action, release, avant, apres[, cause] }`. Actions : `creation`, `modification`, `retrait` (ancienne prod remplacée, `cause` = release qui la remplace), `suppression`. Releases seulement (pas les patchnotes, réglages ni notifications).
+- `GET /api/journal[?release=…]` : **session exigée** (le journal garde le contenu supprimé ou corrigé), 200 dernières entrées. Aucune route d'écriture.
+- Écriture : `journal.add()` dans la requête, `journal.flush()` dans la file d'écriture, **avant** `releases.json` (`persist`). Si l'ajout échoue, les releases ne sont pas écrites.
+- Au démarrage, `journal.load()` recrée le fichier : après un `docker cp`, il appartient à root et l'ajout serait refusé.
+- **Conflits** : `base` = `maj` de la release vue par la personne, obligatoire pour modifier (`PUT`, dans le corps) ou supprimer (`DELETE ?base=`). Différente de la version actuelle : `409` avec `{ conflit: true, actuelle }`. Le retrait d'une ancienne prod change son `maj`, pour qu'un formulaire resté ouvert ne la remette pas en prod.
+- Interface : la saisie est gardée, les différences sont affichées, un second clic sur Enregistrer remplace la version actuelle (`conflictText`, `editBase` dans `public/app.js`).
+- Code : `lib/journal.js`, `conflict` / `sendConflict` dans `server.js`. Tests : `test/journal.test.js`.
+
 ## Architecture
 
 - `server.js` : serveur HTTP Node.js **sans aucune dépendance npm** (choix volontaire : pas de `node_modules`, pas de lockfile, surface d'attaque minimale). Sert l'API et les fichiers statiques.
 - `public/index.html` + `public/app.js` : interface en HTML/CSS/JS natif, sans framework ni build. Le JS est dans un fichier séparé pour permettre une CSP stricte (`script-src 'self'`).
 - Stockage : un fichier `releases.json` (tableau d'objets), écrit de façon atomique (fichier `.tmp` puis `rename`) et sérialisée (file de promesses). Suffisant pour quelques centaines de releases et une petite équipe.
 - `seed/` : données initiales copiées au premier démarrage si le fichier manque dans `DATA_DIR` : `settings.json` (exemple Nimbus) et `releases.json` (vide). Le dossier se change avec `SEED_DIR`.
-- `lib/` : notifications (voir plus haut). Copié dans l'image Docker (`Dockerfile`).
+- `lib/` : notifications et journal (voir plus haut). Copié dans l'image Docker (`Dockerfile`).
 - Documentation bilingue : `README.md` (anglais) et `README.fr.md` (français) ; `docs/` en anglais et `docs/fr/` en français, mêmes noms de fichiers (`configuration.md`, `prod-api.md`, `notifications.md`), lien de bascule de langue en tête de chaque page. Captures dans `docs/images/`. Les hints de l'interface pointent vers `docs/fr/`.
 - Images du README : `docs/images/promo-en.png` et `promo-fr.png` (logo, nom, tagline et capture de la démo), générées depuis `docs/images/promo-src/promo.html` (commande en tête du fichier). Les régénérer quand l'interface change visiblement, après avoir refait `docs/images/interface.png` avec `npm run demo`. Favicon et icônes : `public/favicon.ico`, `icon-192.png`, `icon-512.png`, `apple-touch-icon.png` (pictogramme seul, sans le nom).
 - `scripts/demo.js` (`npm run demo`) : génère des données fictives (produit fictif **Nimbus**, environnement personnalisé `recette`) dans `demo-data/` (ignoré par Git et Docker) et lance l'app sur le port 3001, mot de passe `demo`. Refuse d'écrire dans le dossier des vraies données. Contient aussi deux listes de notification fictives (adresses `example.com`). Mettre à jour ces données quand le format d'une release, d'une patchnote, des réglages ou des notifications change.
@@ -140,7 +150,7 @@ Doc complète : `docs/prod-api.md` (`docs/fr/prod-api.md`). Décisions prises (n
 - Publier une version (`.github/workflows/release.yml`) : mettre à jour la version dans `package.json`, `docker-compose.yml` et les deux README, merger, puis pousser le tag `vX.Y.Z` depuis `main`. Le workflow refuse un tag différent de `package.json`, publie l'image et crée la release GitHub.
 - Actions GitHub épinglées par SHA, version en commentaire.
 - Licence MIT (`LICENSE`).
-- Fichiers de données : `releases.json`, `patchnotes.json`, `settings.json`, `notifications.json`, `logo`.
+- Fichiers de données : `releases.json`, `patchnotes.json`, `settings.json`, `notifications.json`, `journal.jsonl`, `logo`.
 
 ## Conventions de travail
 
@@ -159,11 +169,12 @@ Doc complète : `docs/prod-api.md` (`docs/fr/prod-api.md`). Décisions prises (n
 - Décembre 2026 : API JSON publique de la version en prod (`/api/prod`, CORS ouvert, ETag).
 - Décembre 2026 : notifications de mise en prod (e-mail, webhook, Teams, Slack).
 - Décembre 2026 : renommage en ShipLog, documentation simplifiée et bilingue (anglais / français).
+- Décembre 2026 : journal des modifications et détection des conflits d'édition.
 
 ## Pistes d'évolution (non faites)
 
 - Comptes nominatifs (traçabilité de qui a saisi quoi) au lieu d'un mot de passe partagé, ou SSO.
-- Historique des modifications d'une release (aujourd'hui une modification écrase la précédente).
+- Conflits d'édition sur les réglages, les patchnotes et les listes de notification (aujourd'hui, la dernière écriture gagne).
 - Export/import JSON depuis l'interface, et export du manifeste en fichier YAML.
 - Compatibilité entre composants (matrice) et lien vers les tags Git / images Docker de chaque composant.
 - Passer à SQLite si le volume ou la concurrence augmente.

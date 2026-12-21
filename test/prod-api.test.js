@@ -206,7 +206,7 @@ test("HEAD : en-têtes sans corps", async () => {
 
 test("plus de prod (release supprimée) : retour à « prod: null »", async () => {
   const all = (await anon("GET", "/api/releases")).json;
-  for (const r of all.filter(x => x.statut === "prod")) assert.equal((await call("DELETE", "/api/releases/" + encodeURIComponent(r.release))).status, 200);
+  for (const r of all.filter(x => x.statut === "prod")) assert.equal((await call("DELETE", "/api/releases/" + encodeURIComponent(r.release) + "?base=" + r.maj)).status, 200);
   assert.deepEqual((await anon("GET", "/api/prod")).json, { produit: "Nimbus", prod: null });
 });
 

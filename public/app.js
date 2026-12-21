@@ -13,7 +13,7 @@ const ENV_REQUIS = ["dev", "prod"];
 const envLabel = id => id === RETIREE ? RETIREE : (S.environnements.find(e => e.id === id) || { libelle: id }).libelle;
 const promoteLabel = () => "Mettre en " + envLabel("prod");
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-let rels = [], editing = null, dirty = false, authed = false, loaded = false, forceSame = false;
+let rels = [], editing = null, editBase = null /* release telle qu'à l'ouverture du formulaire */, dirty = false, authed = false, loaded = false, forceSame = false;
 // Patchnotes existantes, une par composant et version (le contenu est chargé à l'ouverture).
 let noteIdx = new Set();
 const nk = (c, v) => c + "\n" + v;
@@ -29,7 +29,7 @@ async function api(method, url, body) {
   });
   let data = null;
   try { data = await res.json(); } catch { /* corps vide */ }
-  if (!res.ok) { const e = new Error((data && data.error) || "Erreur " + res.status); e.status = res.status; throw e; }
+  if (!res.ok) { const e = new Error((data && data.error) || "Erreur " + res.status); e.status = res.status; e.data = data; throw e; }
   return data;
 }
 
@@ -115,7 +115,7 @@ function renderList() {
     const promote = authed && r.statut !== "prod" && r.statut !== RETIREE ? `<button class="btn" data-a="promote" data-id="${id}">${esc(promoteLabel())}</button>` : "";
     // « Notifier… » : (re)prévenir les listes pour la release en prod (par exemple après un envoi en échec).
     const notif = authed && r.statut === "prod" ? `<button data-a="notify" data-id="${id}">Notifier…</button>` : "";
-    const edit = authed ? `${promote}${notif}<button data-a="edit" data-id="${id}">Modifier</button><button data-a="dup" data-id="${id}">Partir de celle-ci</button><button data-a="del" data-id="${id}">Supprimer</button>` : "";
+    const edit = authed ? `${promote}${notif}<button data-a="edit" data-id="${id}">Modifier</button><button data-a="dup" data-id="${id}">Partir de celle-ci</button><button data-a="journal" data-id="${id}">Journal</button><button data-a="del" data-id="${id}" data-maj="${esc(r.maj)}">Supprimer</button>` : "";
     return `<article class="rel${r.statut === "prod" ? " isprod" : ""}"><div class="rhead"><span class="rnum">${esc((S.produit + " " + (r.version || "?")).trim())}</span>${prev && prev.version !== r.version ? '<span class="st up">nouvelle version</span>' : ""}<span class="mono">${id}</span><span class="st ${esc(r.statut)}">${esc(envLabel(r.statut))}</span><span class="date">${esc(fmtDate(r.date))}</span></div>
       <div class="comps">${comps}</div>${r.notes ? `<p class="notes">${esc(r.notes)}</p>` : ""}
       <div class="acts"><button data-a="copy" data-id="${id}">Copier le YAML</button>${edit}</div></article>`;
@@ -132,7 +132,7 @@ function crow(name = "", ver = "") {
   $("crows").appendChild(d);
 }
 function fillForm(r, asNew) {
-  editing = asNew ? null : r.release;
+  editing = asNew ? null : r.release; editBase = asNew ? null : r; $("reload").hidden = true;
   $("ftitle").textContent = editing ? "Modifier " + editing : "Nouvelle release";
   $("fnum").value = asNew ? nextNum("dev") : r.release; $("fnum").disabled = !!editing;
   $("fdate").value = asNew ? today() : r.date; $("fver").value = r.version || "";
@@ -178,13 +178,22 @@ async function save(e) {
   const wasProd = !!editing && (rels.find(x => x.release === editing) || {}).statut === "prod";
   $("save").disabled = true; err("");
   try {
-    await api("PUT", "/api/releases/" + encodeURIComponent(num), { ...r, create: !editing });
+    await api("PUT", "/api/releases/" + encodeURIComponent(num), { ...r, create: !editing, base: editBase ? editBase.maj : undefined });
     dirty = false; await load(); blank(); toast("Release " + num + " enregistrée");
     if (r.statut === "prod" && !wasProd) offerNotify(num);
   } catch (x) {
     if (x.status === 401) { setAuth(false); $("lerr").textContent = "Session expirée : reconnecte-toi."; }
+    else if (x.data && x.data.conflit) err(conflictText(x));
     else err(x.message);
   } finally { $("save").disabled = false; }
+}
+
+// Quelqu'un a modifié ou supprimé la release pendant la saisie : la saisie est gardée, et enregistrer à nouveau
+// remplace la version actuelle, dont les différences viennent d'être affichées.
+function conflictText(x) {
+  const now = x.data.actuelle, diff = now ? changes(editBase, now).map(changeText).join(" ; ") : "";
+  editBase = now; $("reload").hidden = !now; load();
+  return x.message + (diff ? " Changements : " + diff + "." : "") + " Ta saisie est conservée. Clique à nouveau sur Enregistrer pour " + (now ? "remplacer cette version, ou recharge-la." : "recréer la release.");
 }
 
 // Confirmation en deux clics : le premier arme le bouton pendant 3 s.
@@ -213,13 +222,14 @@ async function act(e) {
   const a = b.dataset.a;
   if (a === "notify") return openSend(r.release, false);
   if (a === "promote") { if (armed(b, "Confirmer : " + promoteLabel().toLowerCase(), promoteLabel())) await promote(r, b); return; }
+  if (a === "journal") return openJournal(r.release);
   if (a === "copy") { toast(await copyText(yaml(r)) ? "YAML copié" : "Copie impossible depuis ce navigateur"); }
   if (a === "edit") { fillForm(r, false); $("f").scrollIntoView({ behavior: "smooth", block: "start" }); }
   if (a === "dup") { fillForm(r, true); dirty = true; $("crows").innerHTML = ""; Object.entries(r.composants || {}).forEach(([k, v]) => crow(k, v)); $("f").scrollIntoView({ behavior: "smooth", block: "start" }); }
   if (a === "del") {
     if (!armed(b, "Confirmer la suppression", "Supprimer")) return;
-    try { await api("DELETE", "/api/releases/" + encodeURIComponent(r.release)); await load(); toast("Release " + r.release + " supprimée"); }
-    catch (x) { if (x.status === 401) setAuth(false); toast(x.message); }
+    try { await api("DELETE", "/api/releases/" + encodeURIComponent(r.release) + "?base=" + encodeURIComponent(b.dataset.maj)); await load(); toast("Release " + r.release + " supprimée"); }
+    catch (x) { if (x.status === 401) setAuth(false); else if (x.status === 409) await load(); toast(x.message); }
   }
 }
 
@@ -252,7 +262,43 @@ $("f").addEventListener("input", () => { dirty = true; forceSame = false; });
 $("f").addEventListener("submit", save);
 $("addc").onclick = () => crow();
 $("reset").onclick = () => { dirty = false; blank(); };
+$("reload").onclick = () => { if (editBase) fillForm(editBase, false); };
 $("list").addEventListener("click", act);
+
+// ---------- journal des modifications ----------
+const ACTIONS = { creation: "Création", modification: "Modification", retrait: "Retrait", suppression: "Suppression" };
+// Différences entre deux états d'une release : [{ champ, de, a }], null si absent.
+function changes(avant, apres) {
+  const flat = r => r ? [["version " + S.produit, r.version], ["date", fmtDate(r.date)], ["statut", envLabel(r.statut)], ...Object.entries(r.composants || {}).map(([k, v]) => ["composant " + k, v]), ["notes", r.notes]] : [];
+  const de = new Map(flat(avant)), a = new Map(flat(apres));
+  return [...new Set([...de.keys(), ...a.keys()])].map(champ => ({ champ, de: de.get(champ) || null, a: a.get(champ) || null })).filter(c => c.de !== c.a);
+}
+const changeText = c => c.champ + " : " + (c.de && c.a ? c.de + " → " + c.a : c.a ? "ajout de « " + c.a + " »" : "retrait de « " + c.de + " »");
+// Création et suppression : contenu complet (utile pour ressaisir une release supprimée) ; sinon, les différences.
+function journalDetail(e) {
+  if (!e.avant || !e.apres) return changes(null, e.avant || e.apres).map(c => c.champ.replace(/^composant /, "") + " : " + c.a).join("\n");
+  return changes(e.avant, e.apres).map(changeText).join("\n") || "Aucun changement de contenu";
+}
+let jrnRel = null;
+async function openJournal(release) {
+  jrnRel = release;
+  $("jrntitle").textContent = release ? "Journal de " + release : "Journal des modifications";
+  $("jrnbody").innerHTML = '<p class="hint">Chargement…</p>'; $("jrnerr").textContent = "";
+  if (!$("jrn").open) $("jrn").showModal();
+  try {
+    const j = await api("GET", "/api/journal" + (release ? "?release=" + encodeURIComponent(release) : ""));
+    if (jrnRel !== release) return; // un autre journal a été ouvert entre-temps
+    $("jrnbody").innerHTML = j.entrees.length ? `<table class="tbl"><thead><tr><th>Date</th><th>Action</th>${release ? "" : "<th>Release</th>"}<th>Détail</th></tr></thead><tbody>${j.entrees.map(e =>
+      `<tr><td>${esc(new Date(e.date).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" }))}</td><td>${esc(ACTIONS[e.action] || e.action)}${e.cause ? "<br>remplacée par " + esc(e.cause) : ""}</td>${release ? "" : '<td class="mono">' + esc(e.release) + "</td>"}<td class="jd">${esc(journalDetail(e))}</td></tr>`).join("")}</tbody></table>${j.total > j.entrees.length ? '<p class="hint">' + j.entrees.length + " entrées les plus récentes sur " + j.total + ".</p>" : ""}`
+      : '<p class="hint">Aucune modification enregistrée.</p>';
+  } catch (x) {
+    $("jrnbody").innerHTML = "";
+    if (x.status === 401) { $("jrn").close(); setAuth(false); $("lerr").textContent = "Session expirée : reconnecte-toi."; } else $("jrnerr").textContent = x.message;
+  }
+}
+$("openjrn").onclick = () => openJournal(null);
+$("jrnclose").onclick = () => $("jrn").close();
+$("jrn").addEventListener("click", e => { if (e.target === $("jrn")) $("jrn").close(); });
 
 // ---------- patchnotes ----------
 let noteCur = null;

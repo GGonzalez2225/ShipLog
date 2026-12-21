@@ -10,6 +10,7 @@ const fsp = require("node:fs/promises");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const { createNotificationsApi } = require("./lib/notifications-api.js");
+const { createJournal } = require("./lib/journal.js");
 const { smtpConfigFromEnv } = require("./lib/smtp.js");
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -76,6 +77,8 @@ let notes = [];
 // Réglages courants (forme validée par validSettings, plus « maj »).
 let settings = null;
 let queue = Promise.resolve();
+const journal = createJournal(DATA_DIR);
+const MAX_JOURNAL = 200; // entrées renvoyées par GET /api/journal
 
 // À réutiliser côté serveur (API, notifications…) plutôt que de relire settings.json.
 const envIds = () => settings.environnements.map(e => e.id);
@@ -118,15 +121,15 @@ function enqueue(fn) {
   queue = queue.catch(() => {}).then(fn);
   return queue;
 }
-function writeAtomic(file, data) {
-  return enqueue(async () => {
-    const tmp = file + ".tmp";
-    await fsp.writeFile(tmp, data);
-    await fsp.rename(tmp, file);
-  });
+async function replaceFile(file, data) {
+  const tmp = file + ".tmp";
+  await fsp.writeFile(tmp, data);
+  await fsp.rename(tmp, file);
 }
+const writeAtomic = (file, data) => enqueue(() => replaceFile(file, data));
 const writeJson = (file, value) => writeAtomic(file, JSON.stringify(value, null, 2));
-const persist = () => writeJson(DATA_FILE, releases);
+// Journal d'abord : si l'ajout échoue, les releases ne sont pas écrites, donc jamais de changement sans trace.
+const persist = () => enqueue(async () => { await journal.flush(); await replaceFile(DATA_FILE, JSON.stringify(releases, null, 2)); });
 const persistNotes = () => writeJson(NOTES_FILE, notes);
 const persistSettings = () => writeJson(SETTINGS_FILE, settings);
 
@@ -336,6 +339,15 @@ async function serveStatic(req, res, pathname) {
   } catch { send(res, 404, { error: "Introuvable" }); }
 }
 
+// Conflit d'édition : « base » est le « maj » de la release que la personne avait sous les yeux.
+// Elle est obligatoire pour modifier ou supprimer ; absente, elle signifie « cette release n'existe pas ».
+// Une release sans « maj » (importée à la main) se modifie sans base.
+const conflict = (actuelle, base) => ((actuelle && actuelle.maj) || null) !== (base || null);
+function sendConflict(res, id, actuelle) {
+  return send(res, 409, { conflit: true, actuelle: actuelle || null,
+    error: actuelle ? "La release " + id + " a été modifiée entre-temps par quelqu'un d'autre." : "La release " + id + " a été supprimée entre-temps par quelqu'un d'autre." });
+}
+
 async function handle(req, res) {
   const url = new URL(req.url, "http://localhost");
   const p = url.pathname;
@@ -366,16 +378,25 @@ async function handle(req, res) {
   const pm = p.match(/^\/api\/patchnotes\/([^/]+)\/([^/]+)$/);
   if (pm) return handleNote(req, res, pm);
 
+  // Réservé aux personnes connectées : le journal garde le contenu supprimé ou corrigé.
+  if (p === "/api/journal") {
+    if (req.method !== "GET") return send(res, 405, { error: "Méthode non autorisée." });
+    if (!isAuthed(req)) return send(res, 401, { error: "Connexion requise." });
+    return send(res, 200, await journal.read(url.searchParams.get("release"), MAX_JOURNAL));
+  }
+
   const m = p.match(/^\/api\/releases\/(.+)$/);
   if (m && (req.method === "PUT" || req.method === "DELETE")) {
     if (!isAuthed(req)) return send(res, 401, { error: "Connexion requise." });
     if (req.method === "PUT" && !(req.headers["content-type"] || "").startsWith("application/json")) return send(res, 415, { error: "JSON attendu." });
     let id;
     try { id = decodeURIComponent(m[1]); } catch { return send(res, 400, { error: "URL invalide." }); }
-    const idx = releases.findIndex(r => r.release === id);
+    let idx = releases.findIndex(r => r.release === id);
 
     if (req.method === "DELETE") {
       if (idx < 0) return send(res, 404, { error: "Release introuvable." });
+      if (conflict(releases[idx], url.searchParams.get("base"))) return sendConflict(res, id, releases[idx]);
+      journal.add("suppression", releases[idx], null);
       releases.splice(idx, 1);
       await persist();
       return send(res, 200, { ok: true });
@@ -386,14 +407,23 @@ async function handle(req, res) {
     const problem = validRelease(body);
     if (problem) return send(res, 400, { error: problem });
     if (body.release !== id) return send(res, 400, { error: "Le numéro de release ne correspond pas à l'URL." });
+    // Position relue : la liste a pu changer pendant la réception du corps. Plus d'attente jusqu'à la modification.
+    idx = releases.findIndex(r => r.release === id);
     if (body.create && idx >= 0) return send(res, 409, { error: "La release " + id + " existe déjà." });
+    if (conflict(releases[idx], body.base)) return sendConflict(res, id, releases[idx]);
 
     const rec = {
       release: body.release.trim(), version: body.version.trim(), date: body.date, statut: body.statut,
       composants: Object.fromEntries(Object.entries(body.composants).map(([k, v]) => [k.trim(), v.trim()])),
       notes: (body.notes || "").trim(), maj: new Date().toISOString(),
     };
-    if (rec.statut === "prod") for (const r of releases) if (r.statut === "prod" && r.release !== rec.release) r.statut = "retirée";
+    // L'ancienne prod change aussi de « maj » : un formulaire ouvert dessus ne peut pas la remettre en prod par erreur.
+    if (rec.statut === "prod") releases.forEach((r, i) => {
+      if (r.statut !== "prod" || r.release === rec.release) return;
+      releases[i] = { ...r, statut: RETIREE, maj: rec.maj };
+      journal.add("retrait", r, releases[i], rec.release);
+    });
+    journal.add(idx >= 0 ? "modification" : "creation", releases[idx] || null, rec);
     if (idx >= 0) releases[idx] = rec; else releases.push(rec);
     await persist();
     return send(res, idx >= 0 ? 200 : 201, rec);
@@ -558,6 +588,7 @@ const notifications = createNotificationsApi({
 });
 
 loadStore();
+journal.load();
 notifications.load();
 for (const r of releases) if (![...envIds(), RETIREE].includes(r.statut)) console.warn(`[warn] Release ${r.release} : statut « ${r.statut} » absent des environnements configurés.`);
 const server = http.createServer((req, res) => {
