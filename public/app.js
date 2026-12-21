@@ -43,7 +43,7 @@ const today = () => { const d = new Date(); return d.getFullYear() + "-" + Strin
 const fmtDate = s => I18N.fmtDate(lang, s);
 const sorted = () => [...rels].sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")) || String(b.release).localeCompare(String(a.release), "fr", { numeric: true }));
 // Environnement d'une release : une release « retirée » est une ancienne prod.
-const envOf = statut => statut === "retirée" ? "prod" : statut;
+const envOf = statut => statut === RETIREE ? "prod" : statut;
 // Release précédente du même environnement (liste triée du plus récent au plus ancien).
 const prevSameEnv = (all, r) => all.slice(all.indexOf(r) + 1).find(x => envOf(x.statut) === envOf(r.statut));
 // Numéro suggéré d'après le gabarit des réglages (jetons {AAAA} {MM} {N} {ENV}, ENV = suffixe de l'environnement).
@@ -85,8 +85,8 @@ async function copyText(txt) {
 }
 
 // ---------- rendu ----------
-function renderProd() {
-  const p = sorted().find(r => r.statut === "prod");
+function renderProd(all) {
+  const p = all.find(r => r.statut === "prod");
   $("prodNum").textContent = p ? (S.produit + " " + (p.version || "?")).trim() : tr("Aucune");
   $("prodRel").textContent = p ? tr("Release {0}", p.release) : "";
   $("prodMeta").textContent = p ? tr("Depuis le {0}", fmtDate(p.date)) : rels.length ? tr("Aucune release au statut prod.") : tr("Aucune release saisie pour l'instant.");
@@ -101,8 +101,8 @@ function noteBtn(cls, k, v, inner, tip) {
   const title = [tip, has ? tr("Cliquer pour lire la patchnote") : tr("Cliquer pour importer une patchnote")].filter(Boolean).join(" · ");
   return `<button type="button" class="${cls}${has ? " hasnote" : ""}" data-a="note" data-c="${esc(k)}" data-v="${esc(v)}" title="${esc(title)}">${inner}${has ? `<span class="pn" aria-label="${esc(tr("patchnote disponible"))}">note</span>` : ""}</button>`;
 }
-function renderList() {
-  const q = $("q").value.trim().toLowerCase(), fs = $("fst").value, all = sorted();
+function renderList(all = sorted()) {
+  const q = $("q").value.trim().toLowerCase(), fs = $("fst").value;
   // Recherche hors champ technique « maj » (sinon « 2026 » ou « 10: » trouvent toutes les releases).
   const vis = all.filter(r => (!fs || r.statut === fs) && (!q || JSON.stringify({ ...r, maj: undefined }).toLowerCase().includes(q)));
   if (!rels.length) { $("list").innerHTML = `<div class="empty">${esc(tr("Aucune release pour l'instant."))}</div>`; return; }
@@ -126,16 +126,23 @@ function renderList() {
       <div class="acts"><button data-a="copy" data-id="${id}">${esc(tr("Copier le YAML"))}</button>${edit}</div></article>`;
   }).join("");
 }
-function render() { renderProd(); renderList(); }
+function render() { const all = sorted(); renderProd(all); renderList(all); }
 const isAdmin = () => !!me && me.role === "admin";
 const roleLabel = r => r === "admin" ? tr("Administrateur") : tr("Éditeur");
 const whoText = () => { $("who").textContent = me ? tr("Connecté : {0} ({1})", me.nom, roleLabel(me.role)) : ""; };
 function setAuth(compte) {
   me = compte || null; authed = !!me;
-  if (!me) { NT = null; /* listes (adresses, URL secrètes) oubliées à la déconnexion */ for (const d of ["cpt", "mdp"]) $(d).close(); }
+  if (!me) { NT = null; /* listes (adresses, URL secrètes) oubliées à la déconnexion */ for (const d of ["set", "ntf", "snd", "jrn", "cpt", "mdp"]) $(d).close(); }
   $("lf").hidden = authed; $("f").hidden = !authed;
   $("openset").hidden = $("opencpt").hidden = !isAdmin();
   whoText(); render();
+}
+// Session expirée ou révoquée : ferme les fenêtres protégées et affiche le message sur la connexion.
+function expireSession() { setAuth(null); $("lerr").textContent = tr("Session expirée : reconnecte-toi."); }
+function dialogFail(x, errId, dialog) {
+  if (x.status === 401) return expireSession();
+  if (x.status === 403) { if (dialog) $(dialog).close(); load(); toast(x.message); return; }
+  $(errId).textContent = x.message;
 }
 
 // ---------- formulaire ----------
@@ -198,7 +205,7 @@ async function save(e) {
     dirty = false; await load(); blank(); toast(tr("Release {0} enregistrée", num));
     if (r.statut === "prod" && !wasProd) offerNotify(num);
   } catch (x) {
-    if (x.status === 401) { setAuth(null); $("lerr").textContent = tr("Session expirée : reconnecte-toi."); }
+    if (x.status === 401) expireSession();
     else if (x.data && x.data.conflit) err(conflictText(x));
     else err(x.message);
   } finally { $("save").disabled = false; }
@@ -240,8 +247,7 @@ async function act(e) {
   if (a === "promote") { if (armed(b, tr("Confirmer : {0}", promoteLabel().toLowerCase()), promoteLabel())) await promote(r, b); return; }
   if (a === "journal") return openJournal(r.release);
   if (a === "copy") { toast(await copyText(yaml(r)) ? tr("YAML copié") : tr("Copie impossible depuis ce navigateur")); }
-  if (a === "edit") { fillForm(r, false); $("f").scrollIntoView({ behavior: "smooth", block: "start" }); }
-  if (a === "dup") { fillForm(r, true); dirty = true; $("crows").innerHTML = ""; Object.entries(r.composants || {}).forEach(([k, v]) => crow(k, v)); $("f").scrollIntoView({ behavior: "smooth", block: "start" }); }
+  if (a === "edit" || a === "dup") { fillForm(r, a === "dup"); dirty = true; $("f").scrollIntoView({ behavior: "smooth", block: "start" }); }
   if (a === "del") {
     if (!armed(b, tr("Confirmer la suppression"), tr("Supprimer"))) return;
     try { await api("DELETE", "/api/releases/" + encodeURIComponent(r.release) + "?base=" + encodeURIComponent(b.dataset.maj)); await load(); toast(tr("Release {0} supprimée", r.release)); }
@@ -345,13 +351,11 @@ async function openJournal(release, objet = "") {
       : `<p class="hint">${esc(tr("Aucune modification enregistrée."))}</p>`;
   } catch (x) {
     $("jrnbody").innerHTML = "";
-    if (x.status === 401) { $("jrn").close(); setAuth(null); $("lerr").textContent = tr("Session expirée : reconnecte-toi."); } else $("jrnerr").textContent = x.message;
+    dialogFail(x, "jrnerr", "jrn");
   }
 }
 $("openjrn").onclick = () => openJournal(null);
 $("jrnobj").addEventListener("change", () => openJournal(null, $("jrnobj").value));
-$("jrnclose").onclick = () => $("jrn").close();
-$("jrn").addEventListener("click", e => { if (e.target === $("jrn")) $("jrn").close(); });
 
 // ---------- patchnotes ----------
 let noteCur = null;
@@ -398,13 +402,11 @@ $("pndel").onclick = async () => {
   try { await api("DELETE", pnUrl(noteCur.c, noteCur.v) + "?base=" + encodeURIComponent(noteCur.maj || "")); await noteChanged(tr("Patchnote supprimée")); }
   catch (x) { await noteFail(x); }
 };
-$("pnclose").onclick = () => $("pn").close();
-$("pn").addEventListener("click", e => { if (e.target === $("pn")) $("pn").close(); }); // clic sur le fond
 // URL absolue de l'API publique de la prod (voir docs/prod-api.md), à coller dans un dashboard.
 $("apiCopy").onclick = async () => toast(await copyText(location.origin + "/api/prod") ? tr("URL de l'API copiée") : tr("Copie impossible depuis ce navigateur"));
 $("prodChips").addEventListener("click", e => { const b = e.target.closest('button[data-a="note"]'); if (b) openNote(b.dataset.c, b.dataset.v); });
-$("q").addEventListener("input", renderList);
-$("fst").addEventListener("change", renderList);
+$("q").addEventListener("input", () => renderList());
+$("fst").addEventListener("change", () => renderList());
 $("lf").addEventListener("submit", async e => {
   e.preventDefault(); $("lerr").textContent = ""; $("lbtn").disabled = true;
   try {
@@ -492,17 +494,15 @@ function openSettings() {
   $("set").showModal();
 }
 function settingsFail(x) {
-  if (x.status === 401) { setAuth(null); $("set").close(); $("lerr").textContent = tr("Session expirée : reconnecte-toi."); return; }
   if (x.data && x.data.conflit) {
     const now = x.data.actuelle, diff = objetDetail("reglages", setBase, now).join(" ; ");
     setBase = now; applySettings(now);
     $("serr").textContent = x.message + " " + tr("Changements : {0}.", diff) + " " + tr("Ta saisie est conservée. Clique à nouveau pour remplacer cette version, ou ferme puis rouvre la fenêtre pour en repartir.");
     return;
   }
-  $("serr").textContent = x.message;
+  dialogFail(x, "serr", "set");
 }
 $("openset").onclick = openSettings;
-$("setclose").onclick = $("scancel").onclick = () => $("set").close();
 $("scol").addEventListener("input", () => { $("scoltxt").textContent = $("scol").value; });
 $("slogo").addEventListener("input", logoPreview);
 $("slogoprev").addEventListener("error", () => { $("slogoprev").hidden = true; });
@@ -581,10 +581,6 @@ function maskUrl(v) {
 const maskDest = d => d.type === "email" ? d.valeur : maskUrl(d.valeur);
 let NT = null; // { listes, historique, email, lienPublic }
 async function loadNotif() { NT = await api("GET", "/api/notifications"); return NT; }
-function notifFail(x, errId) {
-  if (x.status === 401) { setAuth(null); $("ntf").close(); $("snd").close(); $("lerr").textContent = tr("Session expirée : reconnecte-toi."); return; }
-  $(errId).textContent = x.message;
-}
 const fmtStamp = iso => { const d = new Date(iso); return isNaN(d) ? "" : lang === "en" ? d.toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" }) : d.toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" }); };
 const summary = l => {
   const n = {}; for (const d of l.destinataires) n[d.type] = (n[d.type] || 0) + 1;
@@ -626,11 +622,10 @@ function editList(l) {
 function closeEdit() { ntfEdit = null; $("ntfedit").hidden = true; $("ntfadd").hidden = !isAdmin(); }
 async function openNtf() {
   closeEdit();
-  try { await loadNotif(); } catch (x) { return notifFail(x, "lerr"); }
+  try { await loadNotif(); } catch (x) { return dialogFail(x, "lerr"); }
   renderNtf(); $("ntf").showModal();
 }
 $("openntf").onclick = openNtf;
-$("ntfclose").onclick = () => $("ntf").close();
 $("ntfadd").onclick = () => editList(null);
 $("ntfcancel").onclick = closeEdit;
 $("ntfaddrow").onclick = () => { ntfEdit.rows.push({ type: "email", valeur: "", libelle: "", saved: false }); renderRows(); $("ntfrows").lastElementChild.querySelector(".dv").focus(); };
@@ -653,9 +648,10 @@ $("ntfrows").addEventListener("click", async e => {
   b.disabled = true; b.textContent = tr("Envoi…"); $("ntferr").textContent = "";
   try {
     const r = await api("POST", "/api/notifications/tester", { type: d.type, valeur: d.valeur.trim(), libelle: d.libelle.trim() });
-    $("ntferr").textContent = r.ok ? tr("Test envoyé à {0} : {1}", maskDest({ type: d.type, valeur: d.valeur.trim() }), r.message) : tr("Échec du test pour {0} : {1}", maskDest({ type: d.type, valeur: d.valeur.trim() }), r.message);
+    const dest = maskDest({ type: d.type, valeur: d.valeur.trim() });
+    $("ntferr").textContent = r.ok ? tr("Test envoyé à {0} : {1}", dest, r.message) : tr("Échec du test pour {0} : {1}", dest, r.message);
     if (r.ok) toast(tr("Message de test envoyé"));
-  } catch (x) { notifFail(x, "ntferr"); }
+  } catch (x) { dialogFail(x, "ntferr", "ntf"); }
   finally { b.disabled = false; b.textContent = tr("Tester"); }
 });
 $("ntfedit").addEventListener("submit", async e => {
@@ -669,7 +665,7 @@ $("ntfedit").addEventListener("submit", async e => {
     else await api("POST", "/api/notifications/listes", { nom, destinataires });
     closeEdit(); await loadNotif(); renderNtf(); toast(tr("Liste « {0} » enregistrée", nom));
   } catch (x) {
-    notifFail(x, "ntferr");
+    dialogFail(x, "ntferr", "ntf");
     if (x.data && x.data.conflit) { const now = x.data.actuelle; ntfEdit.base = now.maj; $("ntferr").textContent = conflictHelp(x, now.nom + ", " + summary(now)); await loadNotif(); renderNtf(); }
   }
   finally { $("ntfsave").disabled = false; }
@@ -680,7 +676,7 @@ $("ntflists").addEventListener("click", async e => {
   if (b.dataset.l === "edit") return editList(l);
   if (!armed(b, tr("Confirmer la suppression"), tr("Supprimer"))) return;
   try { await api("DELETE", "/api/notifications/listes/" + encodeURIComponent(l.id) + "?base=" + encodeURIComponent(l.maj || "")); if (ntfEdit && ntfEdit.id === l.id) closeEdit(); await loadNotif(); renderNtf(); toast(tr("Liste « {0} » supprimée", l.nom)); }
-  catch (x) { notifFail(x, "ntferr"); if (x.status === 409 || x.status === 404) { toast(x.message); await loadNotif(); renderNtf(); } }
+  catch (x) { dialogFail(x, "ntferr", "ntf"); if (x.status === 409 || x.status === 404) { toast(x.message); await loadNotif(); renderNtf(); } }
 });
 
 // --- fenêtre Notifier : choix des listes, aperçu, envoi confirmé ---
@@ -692,7 +688,7 @@ async function offerNotify(release) {
 }
 async function openSend(release, afterPromote) {
   const r = rels.find(x => x.release === release); if (!r) return;
-  try { if (!afterPromote || !NT) await loadNotif(); } catch (x) { return notifFail(x, "lerr"); }
+  try { if (!afterPromote || !NT) await loadNotif(); } catch (x) { return dialogFail(x, "lerr"); }
   sndRel = release; sndHtml = "";
   $("sndintro").textContent = (afterPromote ? tr("La release {0} est maintenant en {1}.", release, envLabel("prod")) : tr("Release {0} ({1}).", release, (S.produit + " " + r.version).trim()))
     + " " + tr("Choisis les listes à prévenir, vérifie le message, puis confirme l'envoi. Rien ne part sans confirmation.");
@@ -708,7 +704,7 @@ async function openSend(release, afterPromote) {
     const p = await api("POST", "/api/notifications/apercu", { release });
     if (sndRel !== release) return;
     $("sndsubj").textContent = p.sujet; $("sndpre").textContent = p.texte; sndHtml = p.html;
-  } catch (x) { notifFail(x, "snderr"); $("sndpre").textContent = ""; }
+  } catch (x) { dialogFail(x, "snderr", "snd"); $("sndpre").textContent = ""; }
 }
 function previewTab(html) {
   $("sndtabtxt").setAttribute("aria-pressed", String(!html)); $("sndtabhtml").setAttribute("aria-pressed", String(html));
@@ -720,7 +716,6 @@ const checkedLists = () => [...$("sndlists").querySelectorAll("input:checked")].
 $("sndlists").addEventListener("change", () => { $("sndgo").disabled = !checkedLists().length; if (pending === $("sndgo")) pending = null; $("sndgo").textContent = tr("Envoyer"); });
 $("sndtabtxt").onclick = () => previewTab(false);
 $("sndtabhtml").onclick = () => previewTab(true);
-$("sndclose").onclick = $("sndnone").onclick = () => $("snd").close();
 $("sndgo").onclick = async () => {
   const ids = checkedLists(); if (!ids.length) return;
   const n = NT.listes.filter(l => ids.includes(l.id)).reduce((a, l) => a + l.destinataires.length, 0);
@@ -733,16 +728,11 @@ $("sndgo").onclick = async () => {
     $("sndres").innerHTML = `<p><b>${esc(trn(r.succes, "{0} envoi réussi", "{0} envois réussis"))}, ${esc(trn(r.echecs, "{0} échec", "{0} échecs"))}.</b>${r.echecs ? " " + esc(tr("Corrige le destinataire puis renvoie avec le bouton « Notifier… » de la release.")) : ""}</p>` + resultsTable(r.resultats);
     $("sndgo").hidden = true; $("sndnone").textContent = tr("Fermer");
     toast(r.echecs ? trn(r.echecs, "Envoi terminé avec {0} échec", "Envoi terminé avec {0} échecs") : tr("Notifications envoyées"));
-  } catch (x) { notifFail(x, "snderr"); $("sndgo").disabled = false; $("sndgo").textContent = tr("Envoyer"); }
+  } catch (x) { dialogFail(x, "snderr", "snd"); $("sndgo").disabled = false; $("sndgo").textContent = tr("Envoyer"); }
 };
 
 // ---------- comptes (administrateurs) et mot de passe personnel ----------
 let CPT = [], cptEdit = null; // compte en cours de modification, null pour un nouveau
-function accountFail(x, errId, dialog) {
-  if (x.status === 401) { setAuth(null); $("lerr").textContent = tr("Session expirée : reconnecte-toi."); return; }
-  if (x.status === 403) { $(dialog).close(); load(); toast(x.message); return; }
-  $(errId).textContent = x.message;
-}
 function renderAccounts() {
   $("cptlist").innerHTML = CPT.map(c => `<div class="ncard"><b>${esc(c.nom)}</b><p class="hint"><span class="mono">${esc(c.identifiant)}</span> · ${esc(roleLabel(c.role))}${c.actif ? "" : " · " + esc(tr("désactivé"))}</p>
     <div class="acts"><button type="button" data-id="${esc(c.id)}">${esc(tr("Modifier"))}</button></div></div>`).join("");
@@ -761,11 +751,10 @@ function editAccount(c) {
 function closeAccount() { cptEdit = null; $("cptedit").hidden = true; $("cptadd").hidden = false; $("cptpwd").value = ""; }
 async function openAccounts() {
   closeAccount();
-  try { CPT = await api("GET", "/api/comptes"); } catch (x) { return x.status === 401 ? accountFail(x) : (load(), toast(x.message)); }
+  try { CPT = await api("GET", "/api/comptes"); } catch (x) { return x.status === 401 ? expireSession() : (load(), toast(x.message)); }
   renderAccounts(); $("cpt").showModal();
 }
 $("opencpt").onclick = openAccounts;
-$("cptclose").onclick = () => $("cpt").close();
 $("cptadd").onclick = () => editAccount(null);
 $("cptcancel").onclick = closeAccount;
 $("cptlist").addEventListener("click", e => { const b = e.target.closest("button[data-id]"); if (b) editAccount(CPT.find(c => c.id === b.dataset.id)); });
@@ -780,22 +769,26 @@ $("cptedit").addEventListener("submit", async e => {
     await load(); // son propre nom ou rôle a pu changer
     CPT = await api("GET", "/api/comptes"); renderAccounts();
   } catch (x) {
-    accountFail(x, "cpterr", "cpt");
+    dialogFail(x, "cpterr", "cpt");
     if (x.data && x.data.conflit) { const now = cptEdit = x.data.actuelle; $("cpterr").textContent = conflictHelp(x, now.nom + ", " + roleLabel(now.role) + ", " + etat(now.actif)); CPT = CPT.map(c => c.id === now.id ? now : c); renderAccounts(); }
   }
   finally { $("cptsave").disabled = false; }
 });
 $("openmdp").onclick = () => { $("mdpf").reset(); $("mdpusr").value = me.identifiant; $("mdperr").textContent = ""; $("mdp").showModal(); };
-$("mdpclose").onclick = () => $("mdp").close();
 $("mdp").addEventListener("close", () => $("mdpf").reset());
 $("mdpf").addEventListener("submit", async e => {
   e.preventDefault();
   if ($("mdpnew").value !== $("mdpnew2").value) { $("mdperr").textContent = tr("Les deux nouveaux mots de passe sont différents."); return; }
   $("mdpsave").disabled = true; $("mdperr").textContent = "";
   try { await api("PUT", "/api/me/password", { actuel: $("mdpold").value, nouveau: $("mdpnew").value }); $("mdp").close(); toast(tr("Mot de passe changé")); }
-  catch (x) { accountFail(x, "mdperr", "mdp"); }
+  catch (x) { dialogFail(x, "mdperr", "mdp"); }
   finally { $("mdpsave").disabled = false; }
 });
+// Fermeture des fenêtres modales (boutons Fermer / Annuler, et clic sur le fond pour les fenêtres de lecture).
+for (const [id, ...btns] of [["pn", "pnclose"], ["jrn", "jrnclose"], ["set", "setclose", "scancel"], ["ntf", "ntfclose"], ["snd", "sndclose", "sndnone"], ["cpt", "cptclose"], ["mdp", "mdpclose"]]) {
+  for (const b of btns) $(b).onclick = () => $(id).close();
+}
+for (const id of ["pn", "jrn"]) $(id).addEventListener("click", e => { if (e.target === $(id)) $(id).close(); });
 
 // ---------- langue ----------
 // Textes fixes de index.html : relevés une fois, avant tout rendu, puis traduits à chaque changement de langue.

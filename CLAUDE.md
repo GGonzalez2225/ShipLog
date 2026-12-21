@@ -66,7 +66,7 @@ Décisions prises (ne pas changer sans demander) :
 - Logo importé : PNG/JPEG/WebP détectés par signature (octets), 200 Ko, stocké dans `data/logo`, servi avec son type, `nosniff` et CSP `default-src 'none'; sandbox`. **SVG refusé**. Pour un logo https, la CSP `img-src` n'ajoute que **son origine** (`securityHeaders()`).
 - Le serveur injecte le nom du produit dans `<title>` et la couleur dans `<style id="theme">` (`renderIndex`) : le titre de `public/index.html` doit rester exactement `<title>Releases</title>`. Le texte sur la couleur principale (`--on`) est blanc ou ardoise selon le contraste (`onColor`, même calcul côté client).
 - Clé YAML de la version : `version_<produit en minuscules sans accents>` (Nimbus → `version_nimbus`).
-- Réutiliser côté serveur : variable `settings`, `envIds()`, `envLabel(id)`, `settings.produit`, constante `RETIREE`. Côté client : `S`, `envLabel`, `applySettings`.
+- Réutiliser côté serveur : variable `settings`, `envIds()`, `settings.produit`, constante `RETIREE`. Côté client : `S`, `envLabel`, `applySettings`.
 
 ## Notifications de mise en prod
 

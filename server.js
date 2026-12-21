@@ -33,16 +33,17 @@ const PUBLIC_DIR = path.join(__dirname, "public");
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || "";
 const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString("hex");
 const SESSION_HOURS = Number(process.env.SESSION_HOURS) || 12;
-const COOKIE_SECURE = /^(1|true|yes)$/i.test(process.env.COOKIE_SECURE || "");
+const envBool = k => /^(1|true|yes)$/i.test(process.env[k] || "");
+const COOKIE_SECURE = envBool("COOKIE_SECURE");
 // true seulement derrière UN reverse proxy de confiance, seul point d'entrée du service.
-const TRUST_PROXY = /^(1|true|yes)$/i.test(process.env.TRUST_PROXY || "");
+const TRUST_PROXY = envBool("TRUST_PROXY");
 const COOKIE = "shiplog_session";
 // Statut spécial (ancienne prod), hors liste des environnements configurés.
 const RETIREE = "retirée";
 // Notifications de mise en prod (docs/notifications.md) : SMTP et URL publique viennent de l'environnement.
 const PUBLIC_URL = publicUrl(process.env.PUBLIC_URL);
 // RÉSERVÉ AUX TESTS : autorise les webhooks en http:// et vers 127.0.0.1 / localhost. Jamais en production.
-const NOTIFY_ALLOW_INSECURE_LOCAL = /^(1|true|yes)$/i.test(process.env.NOTIFY_ALLOW_INSECURE_LOCAL || "");
+const NOTIFY_ALLOW_INSECURE_LOCAL = envBool("NOTIFY_ALLOW_INSECURE_LOCAL");
 let SMTP = null;
 try { SMTP = smtpConfigFromEnv(process.env); } catch (e) { console.warn("[warn] Configuration SMTP ignorée : " + e.message); }
 function publicUrl(v) {
@@ -84,9 +85,7 @@ let queue = Promise.resolve();
 const journal = createJournal(DATA_DIR);
 const MAX_JOURNAL = 200; // entrées renvoyées par GET /api/journal
 
-// À réutiliser côté serveur (API, notifications…) plutôt que de relire settings.json.
 const envIds = () => settings.environnements.map(e => e.id);
-const envLabel = id => id === RETIREE ? RETIREE : (settings.environnements.find(e => e.id === id) || { libelle: id }).libelle;
 
 function loadStore() {
   fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -136,7 +135,7 @@ function writeJson(file, value) {
   const data = JSON.stringify(value, null, 2);
   return enqueue(async () => { await journal.flush(); await replaceFile(file, data); });
 }
-const persist = () => enqueue(async () => { await journal.flush(); await replaceFile(DATA_FILE, JSON.stringify(releases, null, 2)); });
+const persist = () => writeJson(DATA_FILE, releases);
 const persistNotes = () => writeJson(NOTES_FILE, notes);
 const persistSettings = () => writeJson(SETTINGS_FILE, settings);
 
@@ -332,6 +331,12 @@ function readBody(req, max = 100 * 1024) {
   });
 }
 
+// Vérifie Content-Type JSON et lit le corps (renvoie null après avoir répondu 415, 413 ou 400).
+async function readJson(req, res, max = 100 * 1024, tooLarge = tr("Corps trop volumineux.")) {
+  if (!(req.headers["content-type"] || "").startsWith("application/json")) { send(res, 415, { error: tr("JSON attendu.") }); return null; }
+  try { return await readBody(req, max); }
+  catch (e) { send(res, e.message === "too_large" ? 413 : 400, { error: e.message === "too_large" ? tooLarge : tr("Corps JSON invalide.") }); return null; }
+}
 // img-src : en plus du site, seule l'origine du logo configuré (URL https) est autorisée, pas tout https.
 function securityHeaders() {
   let img = "'self' data:";
@@ -428,7 +433,6 @@ async function handle(req, res) {
   const m = p.match(/^\/api\/releases\/(.+)$/);
   if (m && (req.method === "PUT" || req.method === "DELETE")) {
     const u = requireUser(req, res); if (!u) return;
-    if (req.method === "PUT" && !(req.headers["content-type"] || "").startsWith("application/json")) return send(res, 415, { error: tr("JSON attendu.") });
     let id;
     try { id = decodeURIComponent(m[1]); } catch { return send(res, 400, { error: tr("URL invalide.") }); }
     let idx = releases.findIndex(r => r.release === id);
@@ -442,8 +446,7 @@ async function handle(req, res) {
       return send(res, 200, { ok: true });
     }
 
-    let body;
-    try { body = await readBody(req); } catch { return send(res, 400, { error: tr("Corps JSON invalide.") }); }
+    const body = await readJson(req, res); if (!body) return;
     const problem = validRelease(body);
     if (problem) return send(res, 400, { error: problem });
     if (body.release !== id) return send(res, 400, { error: tr("Le numéro de release ne correspond pas à l'URL.") });
@@ -556,11 +559,8 @@ async function handleNote(req, res, pm, base) {
     return send(res, 200, { ok: true });
   }
 
-  if (!(req.headers["content-type"] || "").startsWith("application/json")) return send(res, 415, { error: tr("JSON attendu.") });
-  let body;
   // marge pour l'encodage JSON (échappements, caractères multi-octets)
-  try { body = await readBody(req, MAX_NOTE * 4); }
-  catch (e) { return e.message === "too_large" ? send(res, 413, { error: tr("Patchnote trop volumineuse (200 Ko max).") }) : send(res, 400, { error: tr("Corps JSON invalide.") }); }
+  const body = await readJson(req, res, MAX_NOTE * 4, tr("Patchnote trop volumineuse (200 Ko max).")); if (!body) return;
   if (typeof body.markdown !== "string" || !body.markdown.trim()) return send(res, 400, { error: tr("Patchnote vide.") });
   if (body.markdown.length > MAX_NOTE) return send(res, 413, { error: tr("Patchnote trop volumineuse (200 Ko max).") });
 
@@ -592,10 +592,7 @@ async function handleSettings(req, res) {
   if (req.method === "GET") return send(res, 200, settings);
   if (req.method !== "PUT") return send(res, 405, { error: tr("Méthode non autorisée.") });
   const u = requireUser(req, res, true); if (!u) return;
-  if (!(req.headers["content-type"] || "").startsWith("application/json")) return send(res, 415, { error: tr("JSON attendu.") });
-  let body;
-  try { body = await readBody(req, 20 * 1024); }
-  catch (e) { return e.message === "too_large" ? send(res, 413, { error: tr("Réglages trop volumineux.") }) : send(res, 400, { error: tr("Corps JSON invalide.") }); }
+  const body = await readJson(req, res, 20 * 1024, tr("Réglages trop volumineux.")); if (!body) return;
   const v = validSettings(body);
   if (v.error) return send(res, 400, { error: v.error });
   if (conflict(settings, body.base)) return settingsConflict(res);
@@ -632,11 +629,8 @@ async function handleLogo(req, res, base) {
     return send(res, 200, settings);
   }
 
-  if (!(req.headers["content-type"] || "").startsWith("application/json")) return send(res, 415, { error: tr("JSON attendu.") });
-  let body;
   // base64 : 4 caractères pour 3 octets, plus une marge pour l'enveloppe JSON
-  try { body = await readBody(req, Math.ceil(MAX_LOGO * 4 / 3) + 1024); }
-  catch (e) { return e.message === "too_large" ? send(res, 413, { error: tr("Image trop volumineuse (200 Ko max).") }) : send(res, 400, { error: tr("Corps JSON invalide.") }); }
+  const body = await readJson(req, res, Math.ceil(MAX_LOGO * 4 / 3) + 1024, tr("Image trop volumineuse (200 Ko max).")); if (!body) return;
   if (typeof body.data !== "string" || !/^[A-Za-z0-9+/]+={0,2}$/.test(body.data)) return send(res, 400, { error: tr("Image attendue (base64).") });
   const buf = Buffer.from(body.data, "base64");
   if (buf.length > MAX_LOGO) return send(res, 413, { error: tr("Image trop volumineuse (200 Ko max).") });
@@ -652,8 +646,7 @@ async function handleLogo(req, res, base) {
 async function handlePassword(req, res, ip) {
   if (req.method !== "PUT") return send(res, 405, { error: tr("Méthode non autorisée.") });
   const u = requireUser(req, res); if (!u) return;
-  if (!(req.headers["content-type"] || "").startsWith("application/json")) return send(res, 415, { error: tr("JSON attendu.") });
-  const body = (await readBody(req, 8192).catch(() => null)) || {};
+  const body = await readJson(req, res, 8192); if (!body) return;
   const pb = passwordProblem(body.nouveau);
   if (pb) return send(res, 400, { error: pb });
   const ok = await tryPassword(ip, u.identifiant, body.actuel);
@@ -662,7 +655,8 @@ async function handlePassword(req, res, ip) {
   return send(res, 200, { ok: true }, openSession(await comptes.setPassword(u.id, body.nouveau)));
 }
 
-const comptes = createComptes({ dataDir: DATA_DIR, send, readBody, writeJson, getUser, auteur, openSession, journal, conflict, replyConflict, who });
+const shared = { dataDir: DATA_DIR, send, readJson, requireUser, auteur, writeJson, journal, conflict, replyConflict, who };
+const comptes = createComptes({ ...shared, openSession });
 // Mot de passe administrateur perdu : « node server.js reset-admin », serveur arrêté (voir README, Comptes).
 if (process.argv[2] === "reset-admin") {
   if (!ADMIN_PASSWORD) { console.error("[erreur] ADMIN_PASSWORD non défini."); process.exit(1); }
@@ -672,8 +666,7 @@ if (process.argv[2] === "reset-admin") {
 }
 
 const notifications = createNotificationsApi({
-  dataDir: DATA_DIR, send, readBody, getUser, auteur, writeJson, journal, conflict, replyConflict, who,
-  getSettings: () => settings, getReleases: () => releases, getNotes: () => notes,
+  ...shared, getSettings: () => settings, getReleases: () => releases, getNotes: () => notes,
   smtp: SMTP, publicUrl: PUBLIC_URL, allowInsecure: NOTIFY_ALLOW_INSECURE_LOCAL,
 });
 
