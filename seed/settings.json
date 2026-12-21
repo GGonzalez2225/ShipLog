@@ -9,6 +9,7 @@
   ],
   "couleur": "#7c3aed",
   "logo": "",
+  "langue": "fr",
   "numerotation": {
     "release": "{AAAA}.{MM}.{N}{ENV}",
     "version": "1.0.0"

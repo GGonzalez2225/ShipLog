@@ -10,6 +10,8 @@ const fsp = require("node:fs/promises");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const { createNotificationsApi } = require("./lib/notifications-api.js");
+const { withLang, tr, trn } = require("./lib/lang.js");
+const { LANGS } = require("./public/i18n.js");
 const { createJournal } = require("./lib/journal.js");
 const { smtpConfigFromEnv } = require("./lib/smtp.js");
 
@@ -55,6 +57,7 @@ const DEFAULT_SETTINGS = Object.freeze({
   composants: ["api", "web", "base-de-donnees"],
   couleur: "#2563eb",
   logo: "",
+  langue: "fr", // langue des messages envoyés, pas de l'interface
   numerotation: { release: "{AAAA}.{MM}.{N}{ENV}", version: "1.0.0" },
   environnements: [
     { id: "dev", libelle: "dev", suffixe: "-dev" },
@@ -198,19 +201,19 @@ function addFailure(ip) {
 // ---------- validation ----------
 const str = (v, max) => typeof v === "string" && v.trim().length > 0 && v.length <= max;
 function validRelease(b) {
-  if (!b || typeof b !== "object") return "Corps invalide.";
-  if (!str(b.release, 60)) return "Numéro de release manquant ou trop long.";
+  if (!b || typeof b !== "object") return tr("Corps invalide.");
+  if (!str(b.release, 60)) return tr("Numéro de release manquant ou trop long.");
   // Sinon l'id de l'URL (avec espaces) et l'id stocké (trimé) divergent : doublons possibles.
-  if (b.release !== b.release.trim()) return "Le numéro de release ne doit ni commencer ni finir par un espace.";
-  if (!str(b.version, 40)) return "Version " + settings.produit + " manquante.";
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(b.date || "")) return "Date invalide.";
+  if (b.release !== b.release.trim()) return tr("Le numéro de release ne doit ni commencer ni finir par un espace.");
+  if (!str(b.version, 40)) return tr("Version {0} manquante.", settings.produit);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(b.date || "")) return tr("Date invalide.");
   const statuts = [...envIds(), RETIREE];
-  if (!statuts.includes(b.statut)) return "Statut invalide. Statuts possibles : " + statuts.join(", ") + ".";
-  if (!b.composants || typeof b.composants !== "object" || Array.isArray(b.composants)) return "Composants invalides.";
+  if (!statuts.includes(b.statut)) return tr("Statut invalide. Statuts possibles : {0}.", statuts.join(", "));
+  if (!b.composants || typeof b.composants !== "object" || Array.isArray(b.composants)) return tr("Composants invalides.");
   const entries = Object.entries(b.composants);
-  if (!entries.length || entries.length > 50) return "Entre 1 et 50 composants.";
-  for (const [k, v] of entries) if (!str(k, 80) || !str(v, 60)) return "Composant ou version invalide : " + k;
-  if (b.notes != null && (typeof b.notes !== "string" || b.notes.length > 2000)) return "Notes trop longues.";
+  if (!entries.length || entries.length > 50) return tr("Entre 1 et 50 composants.");
+  for (const [k, v] of entries) if (!str(k, 80) || !str(v, 60)) return tr("Composant ou version invalide : {0}", k);
+  if (b.notes != null && (typeof b.notes !== "string" || b.notes.length > 2000)) return tr("Notes trop longues.");
   return null;
 }
 
@@ -230,47 +233,50 @@ function validLogo(v) {
 }
 // Gabarit du numéro de release suggéré : {N} une fois exactement, {ENV} au plus une fois.
 function templateProblem(t) {
-  if (typeof t !== "string" || !t.trim() || t.length > 60) return "Gabarit de numéro de release manquant ou trop long (60 caractères max).";
-  if (t.split("{N}").length !== 2) return "Le gabarit de numéro de release doit contenir {N} exactement une fois.";
-  if (t.split("{ENV}").length > 2) return "Le gabarit de numéro de release contient {ENV} plusieurs fois.";
-  if (!/^[A-Za-z0-9._+-]*$/.test(t.replace(JETONS, ""))) return "Gabarit : seuls les jetons {AAAA} {MM} {N} {ENV}, les lettres, les chiffres et . _ + - sont permis.";
+  if (typeof t !== "string" || !t.trim() || t.length > 60) return tr("Gabarit de numéro de release manquant ou trop long (60 caractères max).");
+  if (t.split("{N}").length !== 2) return tr("Le gabarit de numéro de release doit contenir {N} exactement une fois.");
+  if (t.split("{ENV}").length > 2) return tr("Le gabarit de numéro de release contient {ENV} plusieurs fois.");
+  if (!/^[A-Za-z0-9._+-]*$/.test(t.replace(JETONS, ""))) return tr("Gabarit : seuls les jetons {AAAA} {MM} {N} {ENV}, les lettres, les chiffres et . _ + - sont permis.");
   return null;
 }
 // Renvoie { error } ou { value } (réglages normalisés : espaces retirés, champs inconnus ignorés).
 function validSettings(b) {
   const ko = error => ({ error });
-  if (!b || typeof b !== "object" || Array.isArray(b)) return ko("Corps invalide.");
-  if (!str(b.produit, 60) || CTRL.test(b.produit)) return ko("Nom du produit manquant ou trop long (60 caractères max).");
-  if (!Array.isArray(b.composants) || b.composants.length > 50) return ko("Composants par défaut : une liste de 50 au maximum.");
+  if (!b || typeof b !== "object" || Array.isArray(b)) return ko(tr("Corps invalide."));
+  if (!str(b.produit, 60) || CTRL.test(b.produit)) return ko(tr("Nom du produit manquant ou trop long (60 caractères max)."));
+  if (!Array.isArray(b.composants) || b.composants.length > 50) return ko(tr("Composants par défaut : une liste de 50 au maximum."));
   const composants = [];
   for (const c of b.composants) {
-    if (!str(c, 80) || CTRL.test(c)) return ko("Nom de composant invalide (1 à 80 caractères).");
-    if (composants.includes(c.trim())) return ko("Composant en double : " + c.trim());
+    if (!str(c, 80) || CTRL.test(c)) return ko(tr("Nom de composant invalide (1 à 80 caractères)."));
+    if (composants.includes(c.trim())) return ko(tr("Composant en double : {0}", c.trim()));
     composants.push(c.trim());
   }
-  if (typeof b.couleur !== "string" || !COULEUR.test(b.couleur)) return ko("Couleur invalide : format #rrggbb attendu.");
-  if (!validLogo(b.logo)) return ko("Logo invalide : URL https://…, chemin commençant par / ou vide.");
+  if (typeof b.couleur !== "string" || !COULEUR.test(b.couleur)) return ko(tr("Couleur invalide : format #rrggbb attendu."));
+  if (!validLogo(b.logo)) return ko(tr("Logo invalide : URL https://…, chemin commençant par / ou vide."));
+  // Absente (réglages d'avant ce champ, ancien onglet) : la langue déjà réglée est gardée.
+  const langue = b.langue ?? (settings ? settings.langue : "fr");
+  if (!LANGS.includes(langue)) return ko(tr("Langue des messages invalide : fr ou en."));
   const n = b.numerotation;
-  if (!n || typeof n !== "object" || Array.isArray(n)) return ko("Numérotation invalide.");
+  if (!n || typeof n !== "object" || Array.isArray(n)) return ko(tr("Numérotation invalide."));
   const tp = templateProblem(n.release); if (tp) return ko(tp);
-  if (typeof n.version !== "string" || n.version.length > 40 || CTRL.test(n.version)) return ko("Suggestion de version invalide (40 caractères max).");
+  if (typeof n.version !== "string" || n.version.length > 40 || CTRL.test(n.version)) return ko(tr("Suggestion de version invalide (40 caractères max)."));
   const envs = b.environnements;
-  if (!Array.isArray(envs) || envs.length < 2 || envs.length > 10) return ko("Entre 2 et 10 environnements.");
+  if (!Array.isArray(envs) || envs.length < 2 || envs.length > 10) return ko(tr("Entre 2 et 10 environnements."));
   const out = [];
   for (const e of envs) {
-    if (!e || typeof e !== "object" || Array.isArray(e)) return ko("Environnement invalide.");
-    if (typeof e.id !== "string" || !ENV_ID.test(e.id)) return ko("Identifiant d'environnement invalide : minuscules, chiffres et tirets, commençant par une lettre (30 max).");
-    if (!str(e.libelle, 40) || CTRL.test(e.libelle)) return ko("Libellé manquant ou trop long (40 max) pour l'environnement " + e.id + ".");
-    if (typeof e.suffixe !== "string" || !SUFFIXE.test(e.suffixe)) return ko("Suffixe invalide pour l'environnement " + e.id + " : lettres, chiffres, . _ + - (20 max).");
+    if (!e || typeof e !== "object" || Array.isArray(e)) return ko(tr("Environnement invalide."));
+    if (typeof e.id !== "string" || !ENV_ID.test(e.id)) return ko(tr("Identifiant d'environnement invalide : minuscules, chiffres et tirets, commençant par une lettre (30 max)."));
+    if (!str(e.libelle, 40) || CTRL.test(e.libelle)) return ko(tr("Libellé manquant ou trop long (40 max) pour l'environnement {0}.", e.id));
+    if (typeof e.suffixe !== "string" || !SUFFIXE.test(e.suffixe)) return ko(tr("Suffixe invalide pour l'environnement {0} : lettres, chiffres, . _ + - (20 max).", e.id));
     const libelle = e.libelle.trim();
-    if (out.some(x => x.id === e.id)) return ko("Environnement en double : " + e.id);
-    if (out.some(x => x.libelle.toLowerCase() === libelle.toLowerCase())) return ko("Libellé d'environnement en double : " + libelle);
-    if (out.some(x => x.suffixe === e.suffixe)) return ko("Deux environnements ont le même suffixe : leurs numéros se confondraient.");
+    if (out.some(x => x.id === e.id)) return ko(tr("Environnement en double : {0}", e.id));
+    if (out.some(x => x.libelle.toLowerCase() === libelle.toLowerCase())) return ko(tr("Libellé d'environnement en double : {0}", libelle));
+    if (out.some(x => x.suffixe === e.suffixe)) return ko(tr("Deux environnements ont le même suffixe : leurs numéros se confondraient."));
     out.push({ id: e.id, libelle, suffixe: e.suffixe });
   }
-  for (const id of ENV_REQUIS) if (!out.some(e => e.id === id)) return ko("L'environnement « " + id + " » est obligatoire.");
+  for (const id of ENV_REQUIS) if (!out.some(e => e.id === id)) return ko(tr("L'environnement « {0} » est obligatoire.", id));
   return { value: {
-    produit: b.produit.trim(), composants, couleur: b.couleur.toLowerCase(), logo: b.logo,
+    produit: b.produit.trim(), composants, couleur: b.couleur.toLowerCase(), logo: b.logo, langue,
     numerotation: { release: n.release, version: n.version.trim() }, environnements: out,
   } };
 }
@@ -328,15 +334,15 @@ const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; cha
 
 async function serveStatic(req, res, pathname) {
   let rel;
-  try { rel = pathname === "/" ? "index.html" : decodeURIComponent(pathname).replace(/^\/+/, ""); } catch { return send(res, 404, { error: "Introuvable" }); }
+  try { rel = pathname === "/" ? "index.html" : decodeURIComponent(pathname).replace(/^\/+/, ""); } catch { return send(res, 404, { error: tr("Introuvable") }); }
   const file = path.join(PUBLIC_DIR, rel);
-  if (!file.startsWith(PUBLIC_DIR + path.sep)) return send(res, 404, { error: "Introuvable" });
+  if (!file.startsWith(PUBLIC_DIR + path.sep)) return send(res, 404, { error: tr("Introuvable") });
   try {
     let data = await fsp.readFile(file);
     if (rel === "index.html") data = renderIndex(data.toString("utf8"));
     res.writeHead(200, { "Content-Type": MIME[path.extname(file)] || "application/octet-stream", "Cache-Control": "no-cache", ...securityHeaders() });
     res.end(req.method === "HEAD" ? undefined : data);
-  } catch { send(res, 404, { error: "Introuvable" }); }
+  } catch { send(res, 404, { error: tr("Introuvable") }); }
 }
 
 // Conflit d'édition : « base » est le « maj » de la release que la personne avait sous les yeux.
@@ -345,7 +351,7 @@ async function serveStatic(req, res, pathname) {
 const conflict = (actuelle, base) => ((actuelle && actuelle.maj) || null) !== (base || null);
 function sendConflict(res, id, actuelle) {
   return send(res, 409, { conflit: true, actuelle: actuelle || null,
-    error: actuelle ? "La release " + id + " a été modifiée entre-temps par quelqu'un d'autre." : "La release " + id + " a été supprimée entre-temps par quelqu'un d'autre." });
+    error: actuelle ? tr("La release {0} a été modifiée entre-temps par quelqu'un d'autre.", id) : tr("La release {0} a été supprimée entre-temps par quelqu'un d'autre.", id) });
 }
 
 async function handle(req, res) {
@@ -358,10 +364,10 @@ async function handle(req, res) {
   if (p === "/api/releases" && req.method === "GET") return send(res, 200, releases);
 
   if (p === "/api/login" && req.method === "POST") {
-    if (!ADMIN_PASSWORD) return send(res, 503, { error: "Saisie désactivée : ADMIN_PASSWORD n'est pas configuré." });
-    if (tooManyFailures(ip)) return send(res, 429, { error: "Trop de tentatives. Réessaie dans 15 minutes." });
+    if (!ADMIN_PASSWORD) return send(res, 503, { error: tr("Saisie désactivée : ADMIN_PASSWORD n'est pas configuré.") });
+    if (tooManyFailures(ip)) return send(res, 429, { error: tr("Trop de tentatives. Réessaie dans 15 minutes.") });
     const body = await readBody(req).catch(() => ({}));
-    if (!passwordOk(body.password)) { addFailure(ip); return send(res, 401, { error: "Mot de passe incorrect." }); }
+    if (!passwordOk(body.password)) { addFailure(ip); return send(res, 401, { error: tr("Mot de passe incorrect.") }); }
     failures.delete(ip);
     return send(res, 200, { ok: true }, { "Set-Cookie": sessionCookie(makeToken(), SESSION_HOURS * 3600) });
   }
@@ -380,21 +386,21 @@ async function handle(req, res) {
 
   // Réservé aux personnes connectées : le journal garde le contenu supprimé ou corrigé.
   if (p === "/api/journal") {
-    if (req.method !== "GET") return send(res, 405, { error: "Méthode non autorisée." });
-    if (!isAuthed(req)) return send(res, 401, { error: "Connexion requise." });
+    if (req.method !== "GET") return send(res, 405, { error: tr("Méthode non autorisée.") });
+    if (!isAuthed(req)) return send(res, 401, { error: tr("Connexion requise.") });
     return send(res, 200, await journal.read(url.searchParams.get("release"), MAX_JOURNAL));
   }
 
   const m = p.match(/^\/api\/releases\/(.+)$/);
   if (m && (req.method === "PUT" || req.method === "DELETE")) {
-    if (!isAuthed(req)) return send(res, 401, { error: "Connexion requise." });
-    if (req.method === "PUT" && !(req.headers["content-type"] || "").startsWith("application/json")) return send(res, 415, { error: "JSON attendu." });
+    if (!isAuthed(req)) return send(res, 401, { error: tr("Connexion requise.") });
+    if (req.method === "PUT" && !(req.headers["content-type"] || "").startsWith("application/json")) return send(res, 415, { error: tr("JSON attendu.") });
     let id;
-    try { id = decodeURIComponent(m[1]); } catch { return send(res, 400, { error: "URL invalide." }); }
+    try { id = decodeURIComponent(m[1]); } catch { return send(res, 400, { error: tr("URL invalide.") }); }
     let idx = releases.findIndex(r => r.release === id);
 
     if (req.method === "DELETE") {
-      if (idx < 0) return send(res, 404, { error: "Release introuvable." });
+      if (idx < 0) return send(res, 404, { error: tr("Release introuvable.") });
       if (conflict(releases[idx], url.searchParams.get("base"))) return sendConflict(res, id, releases[idx]);
       journal.add("suppression", releases[idx], null);
       releases.splice(idx, 1);
@@ -403,13 +409,13 @@ async function handle(req, res) {
     }
 
     let body;
-    try { body = await readBody(req); } catch { return send(res, 400, { error: "Corps JSON invalide." }); }
+    try { body = await readBody(req); } catch { return send(res, 400, { error: tr("Corps JSON invalide.") }); }
     const problem = validRelease(body);
     if (problem) return send(res, 400, { error: problem });
-    if (body.release !== id) return send(res, 400, { error: "Le numéro de release ne correspond pas à l'URL." });
+    if (body.release !== id) return send(res, 400, { error: tr("Le numéro de release ne correspond pas à l'URL.") });
     // Position relue : la liste a pu changer pendant la réception du corps. Plus d'attente jusqu'à la modification.
     idx = releases.findIndex(r => r.release === id);
-    if (body.create && idx >= 0) return send(res, 409, { error: "La release " + id + " existe déjà." });
+    if (body.create && idx >= 0) return send(res, 409, { error: tr("La release {0} existe déjà.", id) });
     if (conflict(releases[idx], body.base)) return sendConflict(res, id, releases[idx]);
 
     const rec = {
@@ -429,9 +435,9 @@ async function handle(req, res) {
     return send(res, idx >= 0 ? 200 : 201, rec);
   }
 
-  if (p.startsWith("/api/")) return send(res, 404, { error: "Route inconnue." });
+  if (p.startsWith("/api/")) return send(res, 404, { error: tr("Route inconnue.") });
   if (req.method === "GET" || req.method === "HEAD") return serveStatic(req, res, p);
-  return send(res, 405, { error: "Méthode non autorisée." });
+  return send(res, 405, { error: tr("Méthode non autorisée.") });
 }
 
 // ---------- API publique de la prod (voir docs/prod-api.md) ----------
@@ -485,35 +491,35 @@ function sendCached(req, res, status, body) {
 function handleProd(req, res) {
   if (req.method === "OPTIONS") { res.writeHead(204, { ...CORS, "Content-Length": "0" }); return res.end(); }
   const cors = { ...CORS, "X-Content-Type-Options": "nosniff" };
-  if (req.method !== "GET" && req.method !== "HEAD") return send(res, 405, { error: "Méthode non autorisée : API en lecture seule." }, { ...cors, Allow: "GET, HEAD, OPTIONS" });
+  if (req.method !== "GET" && req.method !== "HEAD") return send(res, 405, { error: tr("Méthode non autorisée : API en lecture seule.") }, { ...cors, Allow: "GET, HEAD, OPTIONS" });
   return sendCached(req, res, 200, prodBody());
 }
 
 // Patchnote d'un composant dans une version : GET libre, PUT { markdown } et DELETE protégés.
 async function handleNote(req, res, pm) {
   let composant, version;
-  try { composant = decodeURIComponent(pm[1]); version = decodeURIComponent(pm[2]); } catch { return send(res, 400, { error: "URL invalide." }); }
-  if (!str(composant, 80) || !str(version, 60) || composant !== composant.trim() || version !== version.trim()) return send(res, 400, { error: "Composant ou version invalide." });
+  try { composant = decodeURIComponent(pm[1]); version = decodeURIComponent(pm[2]); } catch { return send(res, 400, { error: tr("URL invalide.") }); }
+  if (!str(composant, 80) || !str(version, 60) || composant !== composant.trim() || version !== version.trim()) return send(res, 400, { error: tr("Composant ou version invalide.") });
   const idx = notes.findIndex(n => n.composant === composant && n.version === version);
 
-  if (req.method === "GET") return idx < 0 ? send(res, 404, { error: "Aucune patchnote pour cette version." }) : send(res, 200, notes[idx]);
-  if (req.method !== "PUT" && req.method !== "DELETE") return send(res, 405, { error: "Méthode non autorisée." });
-  if (!isAuthed(req)) return send(res, 401, { error: "Connexion requise." });
+  if (req.method === "GET") return idx < 0 ? send(res, 404, { error: tr("Aucune patchnote pour cette version.") }) : send(res, 200, notes[idx]);
+  if (req.method !== "PUT" && req.method !== "DELETE") return send(res, 405, { error: tr("Méthode non autorisée.") });
+  if (!isAuthed(req)) return send(res, 401, { error: tr("Connexion requise.") });
 
   if (req.method === "DELETE") {
-    if (idx < 0) return send(res, 404, { error: "Aucune patchnote pour cette version." });
+    if (idx < 0) return send(res, 404, { error: tr("Aucune patchnote pour cette version.") });
     notes.splice(idx, 1);
     await persistNotes();
     return send(res, 200, { ok: true });
   }
 
-  if (!(req.headers["content-type"] || "").startsWith("application/json")) return send(res, 415, { error: "JSON attendu." });
+  if (!(req.headers["content-type"] || "").startsWith("application/json")) return send(res, 415, { error: tr("JSON attendu.") });
   let body;
   // marge pour l'encodage JSON (échappements, caractères multi-octets)
   try { body = await readBody(req, MAX_NOTE * 4); }
-  catch (e) { return e.message === "too_large" ? send(res, 413, { error: "Patchnote trop volumineuse (200 Ko max)." }) : send(res, 400, { error: "Corps JSON invalide." }); }
-  if (typeof body.markdown !== "string" || !body.markdown.trim()) return send(res, 400, { error: "Patchnote vide." });
-  if (body.markdown.length > MAX_NOTE) return send(res, 413, { error: "Patchnote trop volumineuse (200 Ko max)." });
+  catch (e) { return e.message === "too_large" ? send(res, 413, { error: tr("Patchnote trop volumineuse (200 Ko max).") }) : send(res, 400, { error: tr("Corps JSON invalide.") }); }
+  if (typeof body.markdown !== "string" || !body.markdown.trim()) return send(res, 400, { error: tr("Patchnote vide.") });
+  if (body.markdown.length > MAX_NOTE) return send(res, 413, { error: tr("Patchnote trop volumineuse (200 Ko max).") });
 
   const rec = { composant, version, markdown: body.markdown, maj: new Date().toISOString() };
   if (idx >= 0) notes[idx] = rec; else notes.push(rec);
@@ -524,19 +530,19 @@ async function handleNote(req, res, pm) {
 // Réglages du produit : GET libre (l'interface publique en a besoin), PUT protégé (session + JSON).
 async function handleSettings(req, res) {
   if (req.method === "GET") return send(res, 200, settings);
-  if (req.method !== "PUT") return send(res, 405, { error: "Méthode non autorisée." });
-  if (!isAuthed(req)) return send(res, 401, { error: "Connexion requise." });
-  if (!(req.headers["content-type"] || "").startsWith("application/json")) return send(res, 415, { error: "JSON attendu." });
+  if (req.method !== "PUT") return send(res, 405, { error: tr("Méthode non autorisée.") });
+  if (!isAuthed(req)) return send(res, 401, { error: tr("Connexion requise.") });
+  if (!(req.headers["content-type"] || "").startsWith("application/json")) return send(res, 415, { error: tr("JSON attendu.") });
   let body;
   try { body = await readBody(req, 20 * 1024); }
-  catch (e) { return e.message === "too_large" ? send(res, 413, { error: "Réglages trop volumineux." }) : send(res, 400, { error: "Corps JSON invalide." }); }
+  catch (e) { return e.message === "too_large" ? send(res, 413, { error: tr("Réglages trop volumineux.") }) : send(res, 400, { error: tr("Corps JSON invalide.") }); }
   const v = validSettings(body);
   if (v.error) return send(res, 400, { error: v.error });
   // Un environnement encore utilisé ne peut pas disparaître : ses releases auraient un statut inconnu.
   for (const e of settings.environnements) {
     if (v.value.environnements.some(x => x.id === e.id)) continue;
     const n = releases.filter(r => r.statut === e.id).length;
-    if (n) return send(res, 409, { error: `Impossible de supprimer l'environnement « ${e.libelle} » : ${n} release${n > 1 ? "s l'utilisent" : " l'utilise"} encore. Change d'abord leur statut ou supprime-les.` });
+    if (n) return send(res, 409, { error: trn(n, "Impossible de supprimer l'environnement « {0} » : {1} release l'utilise encore. Change d'abord son statut ou supprime-la.", "Impossible de supprimer l'environnement « {0} » : {1} releases l'utilisent encore. Change d'abord leur statut ou supprime-les.", e.libelle, n) });
   }
   settings = { ...v.value, maj: new Date().toISOString() };
   await persistSettings();
@@ -547,17 +553,17 @@ async function handleSettings(req, res) {
 async function handleLogo(req, res) {
   if (req.method === "GET" || req.method === "HEAD") {
     let buf;
-    try { buf = await fsp.readFile(LOGO_FILE); } catch { return send(res, 404, { error: "Aucun logo importé." }); }
+    try { buf = await fsp.readFile(LOGO_FILE); } catch { return send(res, 404, { error: tr("Aucun logo importé.") }); }
     const type = imageType(buf);
-    if (!type) return send(res, 404, { error: "Aucun logo importé." });
+    if (!type) return send(res, 404, { error: tr("Aucun logo importé.") });
     res.writeHead(200, {
       "Content-Type": type, "Content-Length": buf.length, "Cache-Control": "no-cache",
       "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'; sandbox",
     });
     return res.end(req.method === "HEAD" ? undefined : buf);
   }
-  if (req.method !== "PUT" && req.method !== "DELETE") return send(res, 405, { error: "Méthode non autorisée." });
-  if (!isAuthed(req)) return send(res, 401, { error: "Connexion requise." });
+  if (req.method !== "PUT" && req.method !== "DELETE") return send(res, 405, { error: tr("Méthode non autorisée.") });
+  if (!isAuthed(req)) return send(res, 401, { error: tr("Connexion requise.") });
 
   if (req.method === "DELETE") {
     await enqueue(() => fsp.rm(LOGO_FILE, { force: true }));
@@ -565,15 +571,15 @@ async function handleLogo(req, res) {
     return send(res, 200, settings);
   }
 
-  if (!(req.headers["content-type"] || "").startsWith("application/json")) return send(res, 415, { error: "JSON attendu." });
+  if (!(req.headers["content-type"] || "").startsWith("application/json")) return send(res, 415, { error: tr("JSON attendu.") });
   let body;
   // base64 : 4 caractères pour 3 octets, plus une marge pour l'enveloppe JSON
   try { body = await readBody(req, Math.ceil(MAX_LOGO * 4 / 3) + 1024); }
-  catch (e) { return e.message === "too_large" ? send(res, 413, { error: "Image trop volumineuse (200 Ko max)." }) : send(res, 400, { error: "Corps JSON invalide." }); }
-  if (typeof body.data !== "string" || !/^[A-Za-z0-9+/]+={0,2}$/.test(body.data)) return send(res, 400, { error: "Image attendue (base64)." });
+  catch (e) { return e.message === "too_large" ? send(res, 413, { error: tr("Image trop volumineuse (200 Ko max).") }) : send(res, 400, { error: tr("Corps JSON invalide.") }); }
+  if (typeof body.data !== "string" || !/^[A-Za-z0-9+/]+={0,2}$/.test(body.data)) return send(res, 400, { error: tr("Image attendue (base64).") });
   const buf = Buffer.from(body.data, "base64");
-  if (buf.length > MAX_LOGO) return send(res, 413, { error: "Image trop volumineuse (200 Ko max)." });
-  if (!imageType(buf)) return send(res, 400, { error: "Format refusé : PNG, JPEG ou WebP uniquement (pas de SVG)." });
+  if (buf.length > MAX_LOGO) return send(res, 413, { error: tr("Image trop volumineuse (200 Ko max).") });
+  if (!imageType(buf)) return send(res, 400, { error: tr("Format refusé : PNG, JPEG ou WebP uniquement (pas de SVG).") });
   await writeAtomic(LOGO_FILE, buf);
   // ?v= : change à chaque import, pour que les navigateurs ne gardent pas l'ancienne image.
   settings = { ...settings, logo: "/api/logo?v=" + Date.now(), maj: new Date().toISOString() };
@@ -592,7 +598,7 @@ journal.load();
 notifications.load();
 for (const r of releases) if (![...envIds(), RETIREE].includes(r.statut)) console.warn(`[warn] Release ${r.release} : statut « ${r.statut} » absent des environnements configurés.`);
 const server = http.createServer((req, res) => {
-  handle(req, res).catch(err => { console.error(err); if (!res.headersSent) send(res, 500, { error: "Erreur serveur." }); });
+  withLang(req, () => handle(req, res).catch(err => { console.error(err); if (!res.headersSent) send(res, 500, { error: tr("Erreur serveur.") }); }));
 });
 server.listen(PORT, () => console.log(`[info] ShipLog sur http://localhost:${PORT} (données : ${DATA_FILE})`));
 for (const sig of ["SIGTERM", "SIGINT"]) process.on(sig, () => { server.close(); queue.finally(() => process.exit(0)); });

@@ -9,7 +9,7 @@ ShipLog exposes the release in production as JSON. You can show it in a dashboar
 - **Read-only.**
 - **HTTP caching**: `ETag` and `304` responses.
 
-In the interface, the production banner ("En production") offers the **API JSON de la prod** link and a **Copier l'URL** (copy URL) button.
+In the interface, the "In production" banner offers the **Production JSON API** link and a **Copy URL** button.
 
 In the examples, `https://shiplog.example.com` is the ShipLog address. Locally: `http://localhost:8080` with Docker Compose, `http://localhost:3000` without Docker, `http://localhost:3001` with `npm run demo`.
 

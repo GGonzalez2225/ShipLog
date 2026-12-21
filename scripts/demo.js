@@ -6,6 +6,7 @@
 //   npm run demo                         génère dans demo-data/ et lance sur http://localhost:3001
 //   node scripts/demo.js --no-start      génère seulement
 //   node scripts/demo.js --out <dossier> --port <port>
+//   npm run demo -- --lang en            données et messages envoyés en anglais
 //
 // Mot de passe de saisie de la démo : « demo » (variable DEMO_PASSWORD pour le changer).
 // Chaque lancement régénère les données : les modifications faites pendant la démo sont perdues.
@@ -18,6 +19,9 @@ const ROOT = path.join(__dirname, "..");
 const arg = (name, def) => { const i = process.argv.indexOf(name); return i > 0 && process.argv[i + 1] ? process.argv[i + 1] : def; };
 const OUT = path.resolve(arg("--out", path.join(ROOT, "demo-data")));
 const PORT = arg("--port", "3001");
+// Langue des données. Celle de l'interface suit le navigateur.
+const LANG = arg("--lang", "fr") === "en" ? "en" : "fr";
+const L = (fr, en) => LANG === "en" ? en : fr;
 const START = !process.argv.includes("--no-start");
 
 // Garde-fou : jamais dans le dossier des vraies données.
@@ -28,15 +32,17 @@ if (OUT === path.resolve(ROOT, "data") || OUT === path.resolve(process.env.DATA_
 
 // ---------- réglages : produit fictif « Nimbus », pour montrer le paramétrage ----------
 // Environnement personnalisé « recette » (suffixe -rec) à la place de staging, libellés renommés.
+const REC = L("recette", "uat"), SUF = L("-rec", "-uat");
 const settings = {
   produit: "Nimbus",
   composants: ["nimbus-api", "nimbus-web", "nimbus-worker", "nimbus-mobile", "postgresql"],
   couleur: "#7c3aed",
   logo: "",
+  langue: LANG,
   numerotation: { release: "{AAAA}.{MM}.{N}{ENV}", version: "1.0.0" },
   environnements: [
     { id: "dev", libelle: "dev", suffixe: "-dev" },
-    { id: "recette", libelle: "recette", suffixe: "-rec" },
+    { id: REC, libelle: REC, suffixe: SUF },
     { id: "prod", libelle: "prod", suffixe: "" },
   ],
   maj: "2026-09-01T08:00:00.000Z",
@@ -48,27 +54,27 @@ const R = (release, version, date, statut, composants, notes = "") => ({ release
 
 const releases = [
   // prod : numéro sans suffixe (une seule au statut prod, les anciennes sont retirées)
-  R("2026.09.1", "2.0.0", "2026-09-08", "retirée", C("2.0.0", "2.0", "1.4", "3.1.0", "16.4"), "Première release suivie dans ShipLog."),
-  R("2026.10.1", "2.1.0", "2026-10-06", "retirée", C("2.0.3", "2.1", "1.4", "3.1.2", "16.4"), "Prévisions horaires, correctifs mobile."),
-  R("2026.11.1", "2.1.0", "2026-11-03", "retirée", C("2.1.0", "2.2", "1.5", "3.2.0", "17.2"), "Montée de version PostgreSQL 17."),
-  R("2026.11.2", "2.1.0", "2026-11-19", "retirée", C("2.1.0", "2.2", "1.5.1", "3.2.0", "17.2"), "Hotfix worker (import des relevés en double)."),
-  R("2026.12.1", "2.2.0", "2026-12-02", "prod", C("2.1.1", "2.2", "1.6", "3.2.0", "17.2"), "Mise en prod de la release 2026.11.3-dev."),
+  R("2026.09.1", "2.0.0", "2026-09-08", "retirée", C("2.0.0", "2.0", "1.4", "3.1.0", "16.4"), L("Première release suivie dans ShipLog.", "First release tracked in ShipLog.")),
+  R("2026.10.1", "2.1.0", "2026-10-06", "retirée", C("2.0.3", "2.1", "1.4", "3.1.2", "16.4"), L("Prévisions horaires, correctifs mobile.", "Hourly forecasts, mobile fixes.")),
+  R("2026.11.1", "2.1.0", "2026-11-03", "retirée", C("2.1.0", "2.2", "1.5", "3.2.0", "17.2"), L("Montée de version PostgreSQL 17.", "Upgrade to PostgreSQL 17.")),
+  R("2026.11.2", "2.1.0", "2026-11-19", "retirée", C("2.1.0", "2.2", "1.5.1", "3.2.0", "17.2"), L("Hotfix worker (import des relevés en double).", "Worker hotfix (readings imported twice).")),
+  R("2026.12.1", "2.2.0", "2026-12-02", "prod", C("2.1.1", "2.2", "1.6", "3.2.0", "17.2"), L("Mise en prod de la release 2026.11.3-dev.", "Promoted from release 2026.11.3-dev.")),
   // recette (environnement personnalisé)
-  R("2026.10.1-rec", "2.1.0", "2026-10-01", "recette", C("2.0.3", "2.1", "1.4", "3.1.2", "16.4"), "Recette client Météo-Ouest."),
-  R("2026.11.1-rec", "2.1.0", "2026-10-28", "recette", C("2.1.0", "2.2", "1.5", "3.2.0", "17.2"), "Validation migration PostgreSQL 17."),
-  R("2026.12.1-rec", "2.3.0", "2026-12-05", "recette", C("2.2.0", "2.3", "1.7", "3.2.0", "17.2"), "Recette de la 2.3.0 : nouvel écran alertes."),
+  R("2026.10.1" + SUF, "2.1.0", "2026-10-01", REC, C("2.0.3", "2.1", "1.4", "3.1.2", "16.4"), L("Recette client Météo-Ouest.", "Acceptance testing with customer West-Weather.")),
+  R("2026.11.1" + SUF, "2.1.0", "2026-10-28", REC, C("2.1.0", "2.2", "1.5", "3.2.0", "17.2"), L("Validation migration PostgreSQL 17.", "PostgreSQL 17 migration check.")),
+  R("2026.12.1" + SUF, "2.3.0", "2026-12-05", REC, C("2.2.0", "2.3", "1.7", "3.2.0", "17.2"), L("Recette de la 2.3.0 : nouvel écran alertes.", "Acceptance testing of 2.3.0: new alerts screen.")),
   // dev
-  R("2026.11.1-dev", "2.2.0", "2026-11-10", "dev", C("2.1.1", "2.2", "1.5.1", "3.2.0", "17.2"), "API 2.1.1 : pagination des relevés."),
+  R("2026.11.1-dev", "2.2.0", "2026-11-10", "dev", C("2.1.1", "2.2", "1.5.1", "3.2.0", "17.2"), L("API 2.1.1 : pagination des relevés.", "API 2.1.1: paginated readings.")),
   R("2026.11.2-dev", "2.2.0", "2026-11-17", "dev", C("2.1.1", "2.2", "1.6", "3.2.0", "17.2")),
-  R("2026.11.3-dev", "2.2.0", "2026-11-26", "dev", C("2.1.1", "2.2", "1.6", "3.2.0", "17.2"), "Candidate pour la prod de décembre."),
-  R("2026.12.1-dev", "2.3.0", "2026-12-03", "dev", C("2.2.0", "2.3", "1.7", "3.2.0", "17.2"), "Début du cycle 2.3.0."),
-  R("2026.12.2-dev", "2.3.0", "2026-12-07", "dev", C("2.2.0", "2.3", "1.7", "3.3.0", "17.2"), "Application mobile 3.3.0 (Android 15)."),
+  R("2026.11.3-dev", "2.2.0", "2026-11-26", "dev", C("2.1.1", "2.2", "1.6", "3.2.0", "17.2"), L("Candidate pour la prod de décembre.", "Candidate for the December production release.")),
+  R("2026.12.1-dev", "2.3.0", "2026-12-03", "dev", C("2.2.0", "2.3", "1.7", "3.2.0", "17.2"), L("Début du cycle 2.3.0.", "Start of the 2.3.0 cycle.")),
+  R("2026.12.2-dev", "2.3.0", "2026-12-07", "dev", C("2.2.0", "2.3", "1.7", "3.3.0", "17.2"), L("Application mobile 3.3.0 (Android 15).", "Mobile app 3.3.0 (Android 15).")),
 ];
 
 // ---------- patchnotes (une par composant et version) ----------
 const N = (composant, version, date, markdown) => ({ composant, version, markdown, maj: date + "T10:00:00.000Z" });
 const notes = [
-  N("nimbus-api", "2.1.1", "2026-11-10", `# Nimbus API 2.1.1
+  N("nimbus-api", "2.1.1", "2026-11-10", L(`# Nimbus API 2.1.1
 
 ## Nouveautés
 - Pagination des relevés : \`GET /v2/readings?page=2&size=500\`
@@ -78,8 +84,18 @@ const notes = [
 1. Fuseau horaire ignoré sur les exports CSV
 2. Erreur 500 sur une station sans région rattachée
 
-> Aucune rupture de compatibilité.`),
-  N("nimbus-api", "2.2.0", "2026-12-03", `# Nimbus API 2.2.0
+> Aucune rupture de compatibilité.`, `# Nimbus API 2.1.1
+
+## New
+- Paginated readings: \`GET /v2/readings?page=2&size=500\`
+- \`X-Total-Count\` header on lists
+
+## Fixes
+1. Time zone ignored in CSV exports
+2. Error 500 on a station with no region
+
+> No breaking change.`)),
+  N("nimbus-api", "2.2.0", "2026-12-03", L(`# Nimbus API 2.2.0
 
 ## Nouveautés
 - Endpoint **alertes** : \`GET /v2/alerts?region={id}&status=active\`
@@ -92,8 +108,21 @@ const notes = [
 
 \`\`\`
 curl -H "Authorization: Bearer <jeton>" https://api.example/v2/alerts?status=active
-\`\`\``),
-  N("nimbus-web", "2.3", "2026-12-03", `# Nimbus Web 2.3
+\`\`\``, `# Nimbus API 2.2.0
+
+## New
+- **Alerts** endpoint: \`GET /v2/alerts?region={id}&status=active\`
+- Acknowledge an alert: \`POST /v2/alerts/{id}/ack\`
+- Outgoing webhooks (beta)
+
+## Changes
+- [x] Authentication with short-lived tokens
+- [ ] Removal of the old \`/v1/warnings\` endpoint (planned for 2.3.0)
+
+\`\`\`
+curl -H "Authorization: Bearer <token>" https://api.example/v2/alerts?status=active
+\`\`\``)),
+  N("nimbus-web", "2.3", "2026-12-03", L(`# Nimbus Web 2.3
 
 Refonte de l'écran **alertes**.
 
@@ -106,20 +135,43 @@ Refonte de l'écran **alertes**.
 1. Graphe de pluviométrie vide après minuit
 2. Info-bulle tronquée sur mobile
 
-> Nécessite *nimbus-api* 2.2.0 ou plus.`),
-  N("nimbus-worker", "1.7", "2026-12-03", `# Worker 1.7
+> Nécessite *nimbus-api* 2.2.0 ou plus.`, `# Nimbus Web 2.3
+
+Redesigned **alerts** screen.
+
+## New
+- Filter by region and station type
+- CSV export of alerts
+- Dark mode
+
+## Fixes
+1. Empty rainfall chart after midnight
+2. Truncated tooltip on mobile
+
+> Requires *nimbus-api* 2.2.0 or later.`)),
+  N("nimbus-worker", "1.7", "2026-12-03", L(`# Worker 1.7
 
 - Nouvelle règle : alerte si rafales au-dessus du seuil **plus de 10 min**
 - Déduplication des alertes répétées
-- Envoi vers les webhooks de l'API 2.2.0`),
-  N("nimbus-mobile", "3.3.0", "2026-12-07", `# Application mobile 3.3.0
+- Envoi vers les webhooks de l'API 2.2.0`, `# Worker 1.7
+
+- New rule: alert when gusts stay above the threshold for **more than 10 min**
+- Repeated alerts are deduplicated
+- Sends to the API 2.2.0 webhooks`)),
+  N("nimbus-mobile", "3.3.0", "2026-12-07", L(`# Application mobile 3.3.0
 
 - Compatibilité **Android 15**
 - Notifications d'alerte plus économes en batterie
 - Correction : perte de la région favorite après redémarrage
 
-Voir [la procédure de déploiement](https://example.com/store).`),
-  N("postgresql", "17.2", "2026-11-03", `# PostgreSQL 17.2
+Voir [la procédure de déploiement](https://example.com/store).`, `# Mobile app 3.3.0
+
+- **Android 15** support
+- Alert notifications use less battery
+- Fix: favorite region lost after a restart
+
+See [the rollout procedure](https://example.com/store).`)),
+  N("postgresql", "17.2", "2026-11-03", L(`# PostgreSQL 17.2
 
 Version éditeur déployée sur l'hébergement managé.
 
@@ -128,26 +180,35 @@ Version éditeur déployée sur l'hébergement managé.
 
 ---
 
-*Notes éditeur complètes : voir la documentation PostgreSQL.*`),
+*Notes éditeur complètes : voir la documentation PostgreSQL.*`, `# PostgreSQL 17.2
+
+Vendor release deployed on managed hosting.
+
+- Database migrated on 3 November
+- Watch out: check partial indexes after the upgrade
+
+---
+
+*Full vendor notes: see the PostgreSQL documentation.*`)),
 ];
 
 // ---------- notifications : listes fictives (adresses example.com, URL de webhook factices) ----------
 // Sans SMTP configuré ni vrais webhooks, un envoi depuis la démo aboutit à des échecs explicites : c'est voulu.
 const notifications = {
   listes: [
-    { id: "6f1c2a52-0d6b-4c55-9d0e-1a2b3c4d5e01", nom: "Équipe interne", maj: "2026-12-02T09:00:00.000Z", destinataires: [
-      { type: "email", valeur: "equipe-dev@example.com", libelle: "Équipe dev" },
+    { id: "6f1c2a52-0d6b-4c55-9d0e-1a2b3c4d5e01", nom: L("Équipe interne", "Internal team"), maj: "2026-12-02T09:00:00.000Z", destinataires: [
+      { type: "email", valeur: "equipe-dev@example.com", libelle: L("Équipe dev", "Dev team") },
       { type: "slack", valeur: "https://hooks.slack.com/services/T00000000/B00000000/EXEMPLEFICTIF", libelle: "#releases" },
-      { type: "teams", valeur: "https://exemple.westeurope.logic.azure.com/workflows/0000/triggers/manual/paths/invoke?sig=EXEMPLE", libelle: "Canal Exploitation" },
+      { type: "teams", valeur: "https://exemple.westeurope.logic.azure.com/workflows/0000/triggers/manual/paths/invoke?sig=EXEMPLE", libelle: L("Canal Exploitation", "Operations channel") },
     ] },
-    { id: "6f1c2a52-0d6b-4c55-9d0e-1a2b3c4d5e02", nom: "Clients", maj: "2026-12-02T09:00:00.000Z", destinataires: [
-      { type: "email", valeur: "contact@client-a.example.com", libelle: "Client A" },
-      { type: "email", valeur: "dsi@client-b.example.com", libelle: "Client B" },
-      { type: "webhook", valeur: "https://webhook.example.com/nimbus/releases", libelle: "Portail client" },
+    { id: "6f1c2a52-0d6b-4c55-9d0e-1a2b3c4d5e02", nom: L("Clients", "Customers"), maj: "2026-12-02T09:00:00.000Z", destinataires: [
+      { type: "email", valeur: "contact@client-a.example.com", libelle: L("Client A", "Customer A") },
+      { type: "email", valeur: "dsi@client-b.example.com", libelle: L("Client B", "Customer B") },
+      { type: "webhook", valeur: "https://webhook.example.com/nimbus/releases", libelle: L("Portail client", "Customer portal") },
     ] },
   ],
   historique: [
-    { date: "2026-12-02T10:15:00.000Z", release: "2026.12.1", version: "2.2.0", listes: ["Équipe interne", "Clients"], succes: 6, echecs: 0 },
+    { date: "2026-12-02T10:15:00.000Z", release: "2026.12.1", version: "2.2.0", listes: [L("Équipe interne", "Internal team"), L("Clients", "Customers")], succes: 6, echecs: 0 },
   ],
 };
 

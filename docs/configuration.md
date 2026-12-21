@@ -2,15 +2,13 @@
 
 [Français](fr/configuration.md)
 
-The product name, its components, its environments, its appearance and the suggested numbering are settings. You change them in the **Paramètres** (Settings) dialog. They are saved in `data/settings.json`.
-
-The interface is in French. Labels from the interface are shown in bold, with a translation where useful.
+The product name, its components, its environments, its appearance and the suggested numbering are settings. You change them in the **Settings** dialog. They are saved in `data/settings.json`.
 
 ## Change the settings
 
 1. Log in (password `ADMIN_PASSWORD`).
-2. In the entry form, click **Paramètres**.
-3. Make your changes, then click **Enregistrer les paramètres** (Save settings).
+2. In the entry form, click **Settings**.
+3. Make your changes, then click **Save settings**.
 
 Changes apply to everyone. Other open browsers pick them up within 30 seconds.
 
@@ -18,10 +16,16 @@ Changes apply to everyone. Other open browsers pick them up within 30 seconds.
 
 | Setting | Purpose | Constraints |
 | --- | --- | --- |
-| Product name | Shown everywhere: title, tab, production banner, "Version Nimbus", messages, YAML key `version_<name>` | 1 to 60 characters |
+| Product name | Shown everywhere: title, tab, production banner, "Nimbus version", messages, YAML key `version_<name>` | 1 to 60 characters |
 | Default components | Pre-fill a new release when the history is empty. One per line, in display order. | 50 at most, 1 to 80 characters each, no duplicates |
 
 You can always add other components in the form.
+
+## Language
+
+The interface is available in English and French. It follows the browser language. The **FR** / **EN** buttons at the top right change it, and the browser remembers the choice.
+
+Notifications do not depend on the interface language, because they may go to customers. Choose theirs in **Settings**, **Language of sent messages**. The default is French.
 
 ## Appearance
 
@@ -73,7 +77,7 @@ Suggested when the history is empty (for example `1.0.0`). After that, a new rel
 | Field | Purpose | Constraints |
 | --- | --- | --- |
 | Identifier | Value stored in the release `statut`. Cannot change once created. | lowercase letters, digits, hyphens; starts with a letter; 30 characters at most; unique |
-| Label | Displayed text (badges, lists, "Mettre en …" button) | 1 to 40 characters, unique ignoring case |
+| Label | Displayed text (badges, lists, "Promote to …" button) | 1 to 40 characters, unique ignoring case |
 | Suffix | Replaces `{ENV}` in the suggested number | letters, digits, `. _ + -`; 20 characters at most; can be empty; unique |
 
 Rules:
@@ -82,14 +86,14 @@ Rules:
 - 2 to 10 environments. Others can be created, renamed, reordered and deleted freely.
 - An environment used by at least one release cannot be deleted (error `409`). Change the status of those releases first, or delete them.
 - The order of environments is the order of the status lists.
-- The `retirée` status (former production) always exists. It is not configurable and counts as `prod` for comparisons.
+- The `retirée` status (former production, shown as "retired" in English) always exists. It is not configurable and counts as `prod` for comparisons.
 - A release whose status is neither a configured environment nor `retirée` is refused.
 
 For each environment, including custom ones:
 
 - the suggested number has its own counter;
 - changed components are highlighted against the previous release of the same environment;
-- **Mettre en prod** (promote) creates an identical `prod` release. The previous production release becomes `retirée`.
+- **Promote to prod** creates an identical `prod` release. The previous production release becomes `retirée`.
 
 ## File `data/settings.json`
 
@@ -99,6 +103,7 @@ For each environment, including custom ones:
   "composants": ["nimbus-api", "nimbus-web", "postgresql"],
   "couleur": "#7c3aed",
   "logo": "",
+  "langue": "en",
   "numerotation": { "release": "{AAAA}.{MM}.{N}{ENV}", "version": "1.0.0" },
   "environnements": [
     { "id": "dev", "libelle": "dev", "suffixe": "-dev" },
@@ -110,6 +115,7 @@ For each environment, including custom ones:
 ```
 
 - `logo` is `/api/logo?v=<timestamp>` after an image upload. The `v` parameter forces a reload.
+- `langue` is the language of sent messages: `fr` or `en`. If it is missing, `fr` is used.
 - `maj` is the last change date, set by the server.
 - Unknown fields are ignored. Spaces around text are trimmed. The color is lowercased.
 - If the file is unreadable or invalid at startup, the server refuses to start. It does not overwrite it.
@@ -127,7 +133,7 @@ To start with your own product, either:
 
 - replace `seed/settings.json` (the Nimbus example) and `seed/releases.json` (empty) before the first start;
 - point `SEED_DIR=/path/to/my-seed` to another folder. An empty folder gives a blank instance with the generic settings;
-- start, then set everything in **Paramètres**.
+- start, then set everything in **Settings**.
 
 ## API
 
@@ -151,4 +157,6 @@ curl -s -b cj -X PUT -H "Content-Type: application/json" -d @settings.json http:
 
 - `server.js`: the `settings` variable holds the validated settings. `envIds()` returns environment identifiers, `envLabel(id)` their label. Validation is in `validSettings()`.
 - `public/app.js`: the `S` variable holds the settings. `applySettings()` applies them to the page. `envLabel`, `nextNum`, `suggest` and `tplShape` handle labels and numbering.
+- `public/i18n.js`: translations. The key is the French text. In the code, write the text in French inside `tr("…")`, then add the English to this file. `test/i18n.test.js` fails if a translation is missing.
+- API errors follow the request's `Accept-Language` header. Without it, they are in French.
 - The server injects the product name into `<title>` and the color into `<style id="theme">`. The title in `public/index.html` must therefore stay exactly `<title>Releases</title>`.
